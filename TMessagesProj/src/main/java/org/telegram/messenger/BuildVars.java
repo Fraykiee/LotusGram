@@ -19,12 +19,12 @@ public class BuildVars {
     public static boolean USE_CLOUD_STRINGS = true;
     public static boolean CHECK_UPDATES = true;
     public static boolean TON_WALLET_STANDALONE = false;
-    public static int BUILD_VERSION = 1869;
-    public static String BUILD_VERSION_STRING = "5.15.0";
+    public static int BUILD_VERSION = 1908;
+    public static String BUILD_VERSION_STRING = "6.0.0";
     public static int APP_ID = 0;
     public static String APP_HASH = "";
-    public static String HOCKEY_APP_HASH = "";
-    public static String HOCKEY_APP_HASH_DEBUG = "";
+    public static String APPCENTER_HASH = "";
+    public static String APPCENTER_HASH_DEBUG = "";
     //
     public static String SMS_HASH = DEBUG_VERSION ? "O2P2z+/jBpJ" : "oLeq9AcOZkT";
     public static String PLAYSTORE_APP_URL = "https://play.google.com/store/apps/details?id=org.telegram.messenger";
