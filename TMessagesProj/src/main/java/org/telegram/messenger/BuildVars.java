@@ -18,7 +18,7 @@ public class BuildVars {
     public static boolean LOGS_ENABLED = false;
     public static boolean USE_CLOUD_STRINGS = true;
     public static boolean CHECK_UPDATES = true;
-    public static int BUILD_VERSION = 2223;
+    public static int BUILD_VERSION = 2225;
     public static String BUILD_VERSION_STRING = "7.4.0";
     public static int APP_ID = 0;
     public static String APP_HASH = "";
