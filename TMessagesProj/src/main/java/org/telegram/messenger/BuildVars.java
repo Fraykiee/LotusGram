@@ -19,8 +19,8 @@ public class BuildVars {
     public static boolean USE_CLOUD_STRINGS = true;
     public static boolean CHECK_UPDATES = true;
     public static boolean NO_SCOPED_STORAGE = true/* || Build.VERSION.SDK_INT <= 28*/;
-    public static int BUILD_VERSION = 2376;
-    public static String BUILD_VERSION_STRING = "7.8.2";
+    public static int BUILD_VERSION = 2384;
+    public static String BUILD_VERSION_STRING = "7.9.0";
     public static int APP_ID = 0;
     public static String APP_HASH = "";
     public static String APPCENTER_HASH = "";
