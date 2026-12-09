@@ -456,7 +456,7 @@ public final class SharedSettings {
         EnumSetting.of("lotus_translate_provider", TranslateProvider.GOOGLE);
 
     public static final BooleanSetting lotusPluginsEnabled =
-        BooleanSetting.of("lotus_plugins_enabled", true);
+        BooleanSetting.of("lotus_plugins_enabled", false);
 
     public static final BooleanSetting lotusPluginsSafeMode =
         BooleanSetting.of("lotus_plugins_safe_mode", false);

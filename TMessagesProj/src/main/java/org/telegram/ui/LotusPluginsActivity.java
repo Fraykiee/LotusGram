@@ -120,17 +120,49 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
     private DisabledPluginsStateView disabledStateView;
     private FrameLayout bottomCtaWrapper;
     private TextView bottomCtaButton;
+    private boolean enablePromptShown = false;
 
     @Override
     public boolean onFragmentCreate() {
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.lotusPluginsUpdated);
-        org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
-            LotusPluginEngine engine = LotusPluginEngine.getInstance();
-            engine.ensureInitializedSync();
-            engine.syncDropInFolder();
-            AndroidUtilities.runOnUIThread(this::refreshList);
-        });
+        if (SharedSettings.lotusPluginsEnabled.get()) {
+            org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+                LotusPluginEngine engine = LotusPluginEngine.getInstance();
+                engine.ensureInitializedSync();
+                engine.syncDropInFolder();
+                AndroidUtilities.runOnUIThread(this::refreshList);
+            });
+        }
         return super.onFragmentCreate();
+    }
+
+    @Override
+    public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+        super.onTransitionAnimationEnd(isOpen, backward);
+        if (isOpen && !backward && !enablePromptShown && !SharedSettings.lotusPluginsEnabled.get()) {
+            enablePromptShown = true;
+            showEnablePluginsPrompt();
+        }
+    }
+
+    private void showEnablePluginsPrompt() {
+        if (getParentActivity() == null) return;
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), getResourceProvider());
+        builder.setTitle(getString(R.string.LotusPluginsEnable));
+        builder.setMessage(getString(R.string.LotusPluginsEnableInfo));
+        builder.setPositiveButton(getString(R.string.LotusYes), (d, w) -> {
+            SharedSettings.lotusPluginsEnabled.set(true);
+            LotusPluginEngine.getInstance().onMasterToggleOrSafeModeChanged();
+            org.telegram.messenger.Utilities.globalQueue.postRunnable(() -> {
+                LotusPluginEngine engine = LotusPluginEngine.getInstance();
+                engine.ensureInitializedSync();
+                engine.syncDropInFolder();
+                AndroidUtilities.runOnUIThread(this::refreshList);
+            });
+            refreshList();
+        });
+        builder.setNegativeButton(getString(R.string.Cancel), null);
+        showDialog(builder.create());
     }
 
     @Override
