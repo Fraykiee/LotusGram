@@ -100,6 +100,7 @@ public final class LotusIconPackManager {
     }
 
     private static volatile LotusIconPackManager instance;
+    private static volatile Boolean cachedIsDefaultPack;
 
     private final LruCache<String, Bitmap> customBitmapCache = new LruCache<>(128);
     private final LruCache<String, Bitmap> styledBitmapCache = new LruCache<>(256);
@@ -127,12 +128,18 @@ public final class LotusIconPackManager {
     }
 
     public static boolean isDefaultPackFast() {
+        Boolean cached = cachedIsDefaultPack;
+        if (cached != null) {
+            return cached;
+        }
         if (ApplicationLoader.applicationContext == null) {
             return true;
         }
         try {
             String id = SharedSettings.lotusIconPack.get();
-            return TextUtils.isEmpty(id) || PACK_DEFAULT.equals(id);
+            boolean isDef = TextUtils.isEmpty(id) || PACK_DEFAULT.equals(id);
+            cachedIsDefaultPack = isDef;
+            return isDef;
         } catch (Throwable ignore) {
             return true;
         }
@@ -145,6 +152,7 @@ public final class LotusIconPackManager {
     }
 
     public void refreshActiveCache() {
+        cachedIsDefaultPack = null;
         activePackCached = null;
         activePackIdCached = null;
         activeArchiveEntries = Collections.emptySet();

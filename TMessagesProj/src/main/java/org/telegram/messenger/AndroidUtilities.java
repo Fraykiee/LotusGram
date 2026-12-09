@@ -289,7 +289,7 @@ public class AndroidUtilities {
         return mediumTypeface;
     }
 
-    private static final Hashtable<String, Typeface> typefaceCache = new Hashtable<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Typeface> typefaceCache = new java.util.concurrent.ConcurrentHashMap<>();
     public static float touchSlop;
     private static int prevOrientation = -10;
     private static int pendingUnlockOrientation = -10;
@@ -2593,6 +2593,12 @@ public class AndroidUtilities {
         String cacheKey = hasCustom
                 ? (lotusFont + "|" + assetPath)
                 : assetPath;
+        if (cacheKey != null) {
+            Typeface fast = typefaceCache.get(cacheKey);
+            if (fast != null) {
+                return fast;
+            }
+        }
         synchronized (typefaceCache) {
             if (!typefaceCache.containsKey(cacheKey)) {
                 try {

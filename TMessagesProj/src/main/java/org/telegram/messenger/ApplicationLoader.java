@@ -287,7 +287,8 @@ public class ApplicationLoader extends Application {
             }
         }
         BillingController.getInstance().startConnection();
-        org.telegram.utils.lotus.LotusWsProxyServer.getInstance().syncWithSetting();
+        Utilities.globalQueue.postRunnable(() ->
+                org.telegram.utils.lotus.LotusWsProxyServer.getInstance().syncWithSetting());
         // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
         // frame does not wait for it.
         AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(() -> {
@@ -391,10 +392,10 @@ public class ApplicationLoader extends Application {
         LauncherIconController.tryFixLauncherIconIfNeeded();
         ProxyRotationController.init();
 
-        AndroidUtilities.runOnUIThread(() ->
-                org.telegram.utils.lotus.LotusBadgesController.getInstance().syncIfNeeded(false), 1800);
-        AndroidUtilities.runOnUIThread(() ->
-                org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().initLazyAsync(), 1200);
+        Utilities.globalQueue.postRunnable(() ->
+                org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().initLazyAsync(), 2000);
+        Utilities.globalQueue.postRunnable(() ->
+                org.telegram.utils.lotus.LotusBadgesController.getInstance().syncIfNeeded(false), 3000);
 
         //if (BuildConfig.DEBUG_PRIVATE_VERSION) {
         //    Choreographer60FpsContent.getInstance().addFrameCallback(debugEverySecondChecks, 1);
