@@ -241,7 +241,8 @@ public final class LotusIconPackManager {
                 || name.contains("banner") || name.contains("divider") || name.contains("selector")
                 || name.contains("ripple") || name.contains("verified_check") || name.contains("bar_")
                 || name.contains("card") || name.contains("circle") || name.contains("rect")
-                || name.contains("_color") || name.contains("level") || name.contains("widget_preview")) {
+                || name.contains("_color") || name.contains("level") || name.contains("widget_preview")
+                || name.contains("premium") || name.contains("star")) {
             return false;
         }
         return name.startsWith("msg_")
@@ -332,7 +333,7 @@ public final class LotusIconPackManager {
                 return style == 1 ? R.drawable.ip_solar_msg_link2 : (style == 2 ? R.drawable.ip_min_msg_link2 : R.drawable.ip_fill_msg_link2);
             case "BOOSTS":
             case "MODELS":
-                return style == 1 ? R.drawable.ip_solar_settings_premium : (style == 2 ? R.drawable.ip_min_settings_premium : R.drawable.ip_fill_settings_premium);
+                return 0;
             case "STORIES_SAVED":
                 return style == 1 ? R.drawable.ip_solar_msg_saved : (style == 2 ? R.drawable.ip_min_msg_saved : R.drawable.ip_fill_msg_saved);
             case "STORIES_ARCHIVE":
@@ -677,8 +678,7 @@ public final class LotusIconPackManager {
         m.put(R.drawable.settings_devices, R.drawable.ip_solar_settings_devices);
         m.put(R.drawable.settings_power, R.drawable.ip_solar_settings_power);
         m.put(R.drawable.settings_language, R.drawable.ip_solar_msg_language);
-        m.put(R.drawable.settings_premium, R.drawable.ip_solar_settings_premium);
-        m.put(R.drawable.settings_stars, R.drawable.ip_solar_settings_premium);
+        // Keep stock Telegram Premium & Stars icons untouched (user preference)
         m.put(R.drawable.settings_business, R.drawable.ip_solar_settings_business);
         m.put(R.drawable.settings_faq, R.drawable.ip_solar_msg_help);
         m.put(R.drawable.settings_features, R.drawable.ip_solar_settings_features);
@@ -804,8 +804,7 @@ public final class LotusIconPackManager {
         m.put(R.drawable.msg_contact, R.drawable.ip_solar_settings_account);
         m.put(R.drawable.msg_user_remove, R.drawable.ip_solar_msg_delete);
         m.put(R.drawable.msg_replace, R.drawable.ip_solar_msg_retry);
-        m.put(R.drawable.msg_settings_premium, R.drawable.ip_solar_settings_premium);
-        m.put(R.drawable.msg_premium_liststar, R.drawable.ip_solar_settings_premium);
+        // Keep stock Telegram Premium list star untouched
         m.put(R.drawable.msg2_data, R.drawable.ip_solar_settings_data);
         m.put(R.drawable.msg2_battery, R.drawable.ip_solar_settings_power);
         m.put(R.drawable.msg2_devices, R.drawable.ip_solar_settings_devices);
@@ -914,8 +913,7 @@ public final class LotusIconPackManager {
         m.put(R.drawable.settings_devices, R.drawable.ip_min_settings_devices);
         m.put(R.drawable.settings_power, R.drawable.ip_min_settings_power);
         m.put(R.drawable.settings_language, R.drawable.ip_min_msg_language);
-        m.put(R.drawable.settings_premium, R.drawable.ip_min_settings_premium);
-        m.put(R.drawable.settings_stars, R.drawable.ip_min_settings_premium);
+        // Keep stock Telegram Premium & Stars icons untouched
         m.put(R.drawable.settings_business, R.drawable.ip_min_settings_business);
         m.put(R.drawable.settings_faq, R.drawable.ip_min_msg_help);
         m.put(R.drawable.settings_features, R.drawable.ip_min_settings_features);
@@ -1041,8 +1039,7 @@ public final class LotusIconPackManager {
         m.put(R.drawable.msg_contact, R.drawable.ip_min_settings_account);
         m.put(R.drawable.msg_user_remove, R.drawable.ip_min_msg_delete);
         m.put(R.drawable.msg_replace, R.drawable.ip_min_msg_retry);
-        m.put(R.drawable.msg_settings_premium, R.drawable.ip_min_settings_premium);
-        m.put(R.drawable.msg_premium_liststar, R.drawable.ip_min_settings_premium);
+        // Keep stock Telegram Premium list star untouched
         m.put(R.drawable.msg2_data, R.drawable.ip_min_settings_data);
         m.put(R.drawable.msg2_battery, R.drawable.ip_min_settings_power);
         m.put(R.drawable.msg2_devices, R.drawable.ip_min_settings_devices);
@@ -1151,8 +1148,7 @@ public final class LotusIconPackManager {
         m.put(R.drawable.settings_devices, R.drawable.ip_fill_settings_devices);
         m.put(R.drawable.settings_power, R.drawable.ip_fill_settings_power);
         m.put(R.drawable.settings_language, R.drawable.ip_fill_msg_language);
-        m.put(R.drawable.settings_premium, R.drawable.ip_fill_settings_premium);
-        m.put(R.drawable.settings_stars, R.drawable.ip_fill_settings_premium);
+        // Keep stock Telegram Premium & Stars icons untouched
         m.put(R.drawable.settings_business, R.drawable.ip_fill_settings_business);
         m.put(R.drawable.settings_faq, R.drawable.ip_fill_msg_help);
         m.put(R.drawable.settings_features, R.drawable.ip_fill_settings_features);
@@ -1278,8 +1274,7 @@ public final class LotusIconPackManager {
         m.put(R.drawable.msg_contact, R.drawable.ip_fill_settings_account);
         m.put(R.drawable.msg_user_remove, R.drawable.ip_fill_msg_delete);
         m.put(R.drawable.msg_replace, R.drawable.ip_fill_msg_retry);
-        m.put(R.drawable.msg_settings_premium, R.drawable.ip_fill_settings_premium);
-        m.put(R.drawable.msg_premium_liststar, R.drawable.ip_fill_settings_premium);
+        // Keep stock Telegram Premium list star untouched
         m.put(R.drawable.msg2_data, R.drawable.ip_fill_settings_data);
         m.put(R.drawable.msg2_battery, R.drawable.ip_fill_settings_power);
         m.put(R.drawable.msg2_devices, R.drawable.ip_fill_settings_devices);
@@ -1570,42 +1565,50 @@ public final class LotusIconPackManager {
                 for (int x = 0; x < w; x++) {
                     int idx = rowOff + x;
                     int a = (px[idx] >>> 24) & 0xFF;
-                    int minN = 255;
-                    int maxN = 0;
+                    int minCross = 255;
+                    int maxCross = 0;
+                    int sumCross = 0;
+                    int countCross = 0;
                     for (int dy = -radius; dy <= radius; dy++) {
                         int ny = y + dy;
                         if (ny < 0 || ny >= h) {
-                            minN = 0;
+                            minCross = 0;
                             continue;
                         }
                         int nRow = ny * w;
                         for (int dx = -radius; dx <= radius; dx++) {
+                            // Circular / cross neighborhood avoids harsh square corners
+                            if (Math.abs(dx) + Math.abs(dy) > radius + (radius > 1 ? 1 : 0)) continue;
                             int nx = x + dx;
                             if (nx < 0 || nx >= w) {
-                                minN = 0;
+                                minCross = 0;
                                 continue;
                             }
                             int na = (px[nRow + nx] >>> 24) & 0xFF;
-                            if (na < minN) minN = na;
-                            if (na > maxN) maxN = na;
+                            if (na < minCross) minCross = na;
+                            if (na > maxCross) maxCross = na;
+                            sumCross += na;
+                            countCross++;
                         }
                     }
+                    int avgCross = countCross > 0 ? (sumCross / countCross) : a;
 
                     int newA;
                     if (mode == 1) {
-                        // Solar Rounded Duotone: crisp 100% outline edge + soft 34% interior fill
-                        int edge = Math.max(0, a - minN);
-                        int interior = (minN * 88) / 255;
+                        // Solar Rounded Duotone: crisp rounded contour + smooth 42% interior fill
+                        int edge = Math.max(0, a - minCross);
+                        int interior = (minCross * 108) / 255;
                         newA = Math.min(255, Math.max(edge, interior));
                     } else if (mode == 2) {
-                        // Minimal Thin: delicate thin-line contour extraction / stroke thinning
-                        int edge = Math.max(0, a - minN);
-                        int thinned = (minN * 14) / 255;
-                        newA = Math.min(255, Math.max((edge * 230) / 255, thinned));
+                        // Minimal Thin: crisp anti-aliased thin strokes while keeping 1px lines intact
+                        int edge = Math.max(0, a - minCross);
+                        int thinned = (minCross * 20) / 255;
+                        int preserved = (minCross == 0 && a > 0) ? (a * 218) / 255 : 0;
+                        newA = Math.min(255, Math.max(preserved, Math.max((edge * 235) / 255, thinned)));
                     } else {
-                        // Soft Filled: fuller rounded bold silhouettes
-                        int dilated = (maxN * 215 + a * 40) / 255;
-                        newA = Math.min(255, Math.max(a, dilated));
+                        // Soft Filled: smooth rounded soft-bold silhouette with anti-aliased halo
+                        int softBold = (maxCross * 150 + avgCross * 105) / 255;
+                        newA = Math.min(255, Math.max(a, softBold));
                     }
                     out[idx] = newA > 0 ? ((newA << 24) | baseRgb) : 0;
                 }

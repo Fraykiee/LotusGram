@@ -633,6 +633,9 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
         if ("system".equals(key)) return getString(R.string.LotusFontSystem);
         if ("mono".equals(key)) return getString(R.string.LotusFontMono);
         if ("serif".equals(key)) return getString(R.string.LotusFontSerif);
+        if ("condensed".equals(key)) return "Sans Condensed";
+        if ("light".equals(key)) return "Sans Light";
+        if ("casual".equals(key)) return "Casual / Rounded";
         if (TextUtils.isEmpty(key) || "default".equals(key)) return getString(R.string.LotusFontDefault);
         return key;
     }
@@ -644,6 +647,9 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
         keys.add("system"); labels.add(getString(R.string.LotusFontSystem));
         keys.add("mono"); labels.add(getString(R.string.LotusFontMono));
         keys.add("serif"); labels.add(getString(R.string.LotusFontSerif));
+        keys.add("condensed"); labels.add("Sans Condensed");
+        keys.add("light"); labels.add("Sans Light");
+        keys.add("casual"); labels.add("Casual / Rounded");
 
         try {
             java.io.File fontsDir = org.telegram.messenger.ApplicationLoader.applicationContext.getExternalFilesDir("fonts");
@@ -690,6 +696,12 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                     if (idx >= 0 && idx < keys.size()) {
                         SharedSettings.lotusCustomFont.set(keys.get(idx));
                         AndroidUtilities.clearLotusTypefaceCache();
+                        if (getParentActivity() != null && getParentActivity().getWindow() != null) {
+                            AndroidUtilities.applyLotusFontToViewTree(getParentActivity().getWindow().getDecorView());
+                        }
+                        if (getParentLayout() != null) {
+                            getParentLayout().rebuildAllFragmentViews(false, false);
+                        }
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                         if (listView != null && listView.adapter != null) {
                             listView.adapter.update(true);

@@ -35,6 +35,11 @@ public class LauncherIconController {
 
     public enum LauncherIcon {
         DEFAULT("DefaultIcon", R.drawable.icon_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconDefault),
+        LOTUS_SAKURA("LotusSakuraIcon", R.drawable.icon_lotus_sakura_bg, R.mipmap.icon_foreground_sa, R.string.AppIconLotusSakura),
+        LOTUS_MIDNIGHT("LotusMidnightIcon", R.drawable.icon_lotus_midnight_bg, R.mipmap.icon_foreground_sa, R.string.AppIconLotusMidnight),
+        LOTUS_NEON("LotusNeonIcon", R.drawable.icon_lotus_neon_bg, R.mipmap.icon_foreground_sa, R.string.AppIconLotusNeon),
+        LOTUS_GOLD("LotusGoldIcon", R.drawable.icon_lotus_gold_bg, R.mipmap.icon_foreground_sa, R.string.AppIconLotusGold),
+        LOTUS_OCEAN("LotusOceanIcon", R.drawable.icon_lotus_ocean_bg, R.mipmap.icon_foreground_sa, R.string.AppIconLotusOcean),
         VINTAGE("VintageIcon", R.drawable.icon_6_background_sa, R.mipmap.icon_6_foreground_sa, R.string.AppIconVintage),
         AQUA("AquaIcon", R.drawable.icon_4_background_sa, R.mipmap.icon_foreground_sa, R.string.AppIconAqua),
         PREMIUM("PremiumIcon", R.drawable.icon_3_background_sa, R.mipmap.icon_3_foreground_sa, R.string.AppIconPremium, true),

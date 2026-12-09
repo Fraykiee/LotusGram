@@ -2614,6 +2614,12 @@ public class AndroidUtilities {
                             t = Typeface.create(Typeface.MONOSPACE, style);
                         } else if ("serif".equals(lotusFont)) {
                             t = Typeface.create(Typeface.SERIF, style);
+                        } else if ("condensed".equals(lotusFont)) {
+                            t = Typeface.create("sans-serif-condensed", style);
+                        } else if ("light".equals(lotusFont)) {
+                            t = Typeface.create("sans-serif-light", style);
+                        } else if ("casual".equals(lotusFont)) {
+                            t = Typeface.create("casual", style);
                         } else if (ApplicationLoader.applicationContext != null) {
                             File customFile = null;
                             File fontsDir = ApplicationLoader.applicationContext.getExternalFilesDir("fonts");

@@ -12823,4 +12823,9 @@
     <string name="LotusSupportFooter">Thank you for supporting LotusGram development!</string>
     <string name="LotusYes">Yes</string>
     <string name="LotusNo">No</string>
+    <string name="AppIconLotusSakura">Lotus Sakura</string>
+    <string name="AppIconLotusMidnight">Lotus Midnight</string>
+    <string name="AppIconLotusNeon">Lotus Neon</string>
+    <string name="AppIconLotusGold">Lotus Gold</string>
+    <string name="AppIconLotusOcean">Lotus Ocean</string>
 </resources>

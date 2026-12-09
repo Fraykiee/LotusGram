@@ -2305,7 +2305,8 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
                 "Из центра (взрыв)",
                 "С краёв к центру",
                 "Вихрь (спираль)",
-                "Хаотично по экрану"
+                "Хаотично по экрану",
+                "🎯 Бросок в экран (шмяк!)"
         };
         final String[] densityLabels = {"Мало (14)", "Средне (28)", "Много (46)", "Максимум (68)"};
         final String[] scaleLabels = {"Маленький", "Средний", "Большой"};

@@ -537,6 +537,9 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
         keys.add("system"); labels.add(getString(R.string.LotusFontSystem));
         keys.add("mono"); labels.add(getString(R.string.LotusFontMono));
         keys.add("serif"); labels.add(getString(R.string.LotusFontSerif));
+        keys.add("condensed"); labels.add("Sans Condensed");
+        keys.add("light"); labels.add("Sans Light");
+        keys.add("casual"); labels.add("Casual / Rounded");
 
         try {
             java.io.File fontsDir = ApplicationLoader.applicationContext.getExternalFilesDir("fonts");
@@ -568,6 +571,12 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
                     if (idx >= 0 && idx < keys.size()) {
                         SharedSettings.lotusCustomFont.set(keys.get(idx));
                         AndroidUtilities.clearLotusTypefaceCache();
+                        if (getParentActivity() != null && getParentActivity().getWindow() != null) {
+                            AndroidUtilities.applyLotusFontToViewTree(getParentActivity().getWindow().getDecorView());
+                        }
+                        if (getParentLayout() != null) {
+                            getParentLayout().rebuildAllFragmentViews(false, false);
+                        }
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                         if (listView != null && listView.adapter != null) {
                             listView.adapter.update(true);

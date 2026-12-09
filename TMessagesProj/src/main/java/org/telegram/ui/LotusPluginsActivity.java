@@ -202,6 +202,7 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
             listView.adapter.setApplyBackground(false);
         }
         listView.setClipToPadding(false);
+        attachTabSwipeGesture(listView);
 
         // Floating sticky bottom CTA pill (visible when plugins system is ON and plugins/catalog are shown)
         if (fragmentView instanceof FrameLayout) {
@@ -329,6 +330,51 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
     @Override
     protected CharSequence getTitle() {
         return getString(R.string.LotusPluginsTitle);
+    }
+
+    private void attachTabSwipeGesture(RecyclerListView targetList) {
+        if (targetList == null) return;
+        final float[] downPos = new float[2];
+        final boolean[] tracking = new boolean[1];
+        final int edgeGuardPx = dp(42);
+        final int swipeThresholdPx = dp(52);
+        targetList.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
+            @Override
+            public boolean onInterceptTouchEvent(@androidx.annotation.NonNull RecyclerView rv, @androidx.annotation.NonNull android.view.MotionEvent e) {
+                if (!SharedSettings.lotusPluginsEnabled.get()) {
+                    tracking[0] = false;
+                    return false;
+                }
+                int action = e.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    downPos[0] = e.getX();
+                    downPos[1] = e.getY();
+                    tracking[0] = downPos[0] > edgeGuardPx;
+                } else if (action == android.view.MotionEvent.ACTION_MOVE && tracking[0]) {
+                    float dx = e.getX() - downPos[0];
+                    float dy = e.getY() - downPos[1];
+                    if (Math.abs(dy) > dp(28) && Math.abs(dy) > Math.abs(dx)) {
+                        tracking[0] = false;
+                    } else if (Math.abs(dx) > swipeThresholdPx && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                        tracking[0] = false;
+                        if (dx < 0 && activeTab == TAB_INSTALLED) {
+                            activeTab = TAB_GALLERY;
+                            rv.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                            refreshList();
+                            return true;
+                        } else if (dx > 0 && activeTab == TAB_GALLERY) {
+                            activeTab = TAB_INSTALLED;
+                            rv.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+                            refreshList();
+                            return true;
+                        }
+                    }
+                } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                    tracking[0] = false;
+                }
+                return false;
+            }
+        });
     }
 
     @Override

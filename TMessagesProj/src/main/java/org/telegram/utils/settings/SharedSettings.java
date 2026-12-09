@@ -41,10 +41,10 @@ public final class SharedSettings {
         BooleanSetting.of("lotus_round_video_start_rear", false);
 
     public static final BooleanSetting roundVideoAskCameraBeforeRecord =
-        BooleanSetting.of("lotus_round_video_ask_camera", true);
+        BooleanSetting.of("lotus_round_video_ask_camera", false);
 
     public static final BooleanSetting chatListLastSeenDot =
-        BooleanSetting.of("lotus_chat_list_last_seen_dot", true);
+        BooleanSetting.of("lotus_chat_list_last_seen_dot", false);
 
     public static final StringSetting lotusIconPack =
         StringSetting.of("lotus_icon_pack", "default");
@@ -113,13 +113,13 @@ public final class SharedSettings {
         EnumSetting.of("header_done_button_shape", SimpleActionBarDoneButton.Shape.TEXT);
 
     public static final BooleanSetting roundNumbers =
-        BooleanSetting.of("lotus_round_numbers", true);
+        BooleanSetting.of("lotus_round_numbers", false);
 
     public static final BooleanSetting formatTimeWithSeconds =
         BooleanSetting.of("lotus_format_time_with_seconds", false);
 
     public static final BooleanSetting autoSendHighQuality =
-        BooleanSetting.of("lotus_auto_send_hd", true);
+        BooleanSetting.of("lotus_auto_send_hd", false);
 
     public enum AnimationStyle {
         SPRING,
@@ -217,13 +217,13 @@ public final class SharedSettings {
         BooleanSetting.of("lotus_hide_gram_balance", false);
 
     public static final BooleanSetting musicRpcEnabled =
-        BooleanSetting.of("lotus_music_rpc_enabled", true);
+        BooleanSetting.of("lotus_music_rpc_enabled", false);
 
     public static final BooleanSetting musicRpcHideInGhost =
         BooleanSetting.of("lotus_music_rpc_hide_in_ghost", true);
 
     public static final BooleanSetting showIdAndDc =
-        BooleanSetting.of("lotus_show_id_dc", true);
+        BooleanSetting.of("lotus_show_id_dc", false);
 
     public static final EnumSetting<AnimationStyle> animationStyle =
         EnumSetting.of("lotus_animation_style", AnimationStyle.SPRING);
@@ -262,7 +262,7 @@ public final class SharedSettings {
         BooleanSetting.of("lotus_hide_stories", false);
 
     public static final BooleanSetting backgroundService =
-        BooleanSetting.of("lotus_background_service", true);
+        BooleanSetting.of("lotus_background_service", false);
 
     public static final EnumSetting<BackgroundNotifStyle> backgroundNotifStyle =
         EnumSetting.of("lotus_bg_notif_style_v2", BackgroundNotifStyle.KAOMOJI);
@@ -277,7 +277,7 @@ public final class SharedSettings {
         FloatSetting.of("lotus_swipe_back_amplitude", 1.0f);
 
     public static final BooleanSetting translucentDeleted =
-        BooleanSetting.of("lotus_translucent_deleted", true);
+        BooleanSetting.of("lotus_translucent_deleted", false);
 
     public static final EnumSetting<DeletedMarkStyle> deletedMarkStyle =
         EnumSetting.of("lotus_deleted_mark_style", DeletedMarkStyle.TRASH);
@@ -319,7 +319,7 @@ public final class SharedSettings {
         BooleanSetting.of("lotus_disable_ads", true);
 
     public static final BooleanSetting ghostStatusInDialogs =
-        BooleanSetting.of("lotus_ghost_status_dialogs", true);
+        BooleanSetting.of("lotus_ghost_status_dialogs", false);
 
     public static final EnumSetting<CameraEngine> cameraEngine =
         EnumSetting.of("lotus_camera_engine", CameraEngine.CAMERA2);
@@ -337,10 +337,10 @@ public final class SharedSettings {
         BooleanSetting.of("lotus_round_stabilization", true);
 
     public static final BooleanSetting lotusModernPlayer =
-        BooleanSetting.of("lotus_modern_player", true);
+        BooleanSetting.of("lotus_modern_player", false);
 
     public static final BooleanSetting playerAmbientGlow =
-        BooleanSetting.of("lotus_player_ambient_glow", true);
+        BooleanSetting.of("lotus_player_ambient_glow", false);
 
     public static final BooleanSetting hideKeyboardOnScroll =
         BooleanSetting.of("lotus_hide_keyboard_scroll", false);
