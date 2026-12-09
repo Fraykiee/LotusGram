@@ -196,8 +196,11 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
         );
 
         fragmentView = super.createView(context);
-        // Disable automatic dark section boxes so cards & empty/disabled states sit cleanly on window bg
+        // Disable automatic white section boxes so cards & empty/disabled states sit cleanly on window bg
         listView.setSectionsDrawBackground(false);
+        if (listView.adapter != null) {
+            listView.adapter.setApplyBackground(false);
+        }
         listView.setClipToPadding(false);
 
         // Floating sticky bottom CTA pill (visible when plugins system is ON and plugins/catalog are shown)
@@ -466,7 +469,9 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
         }
 
         // Bottom clearance so last card clears the floating pink CTA button
-        items.add(UItem.asSpace(dp(86)));
+        UItem bottomSpace = UItem.asSpace(dp(86));
+        bottomSpace.transparent = true;
+        items.add(bottomSpace);
     }
 
     private void showPluginItemOptions(PluginRecord rec, View anchor) {

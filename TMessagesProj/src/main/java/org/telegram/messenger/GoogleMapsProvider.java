@@ -29,10 +29,17 @@ import com.google.android.gms.maps.model.LatLngBounds;
 import com.google.android.gms.maps.model.MapStyleOptions;
 import com.google.android.gms.maps.model.Marker;
 import com.google.android.gms.maps.model.MarkerOptions;
+import com.google.android.gms.maps.model.Tile;
 import com.google.android.gms.maps.model.TileOverlay;
 import com.google.android.gms.maps.model.TileOverlayOptions;
-import com.google.android.gms.maps.model.UrlTileProvider;
+import com.google.android.gms.maps.model.TileProvider;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -42,9 +49,28 @@ import java.util.Map;
 
 public class GoogleMapsProvider implements IMapsProvider {
 
+    private static final android.util.LruCache<String, byte[]> TILE_MEM_CACHE =
+            new android.util.LruCache<String, byte[]>(4 * 1024 * 1024) {
+                @Override
+                protected int sizeOf(String key, byte[] value) {
+                    return value != null ? value.length : 1;
+                }
+            };
+
+    public static void trimTileCache() {
+        TILE_MEM_CACHE.evictAll();
+    }
+
     @Override
     public void initializeMaps(Context context) {
-        MapsInitializer.initialize(context);
+        try {
+            MapsInitializer.initialize(context, MapsInitializer.Renderer.LATEST, null);
+        } catch (Throwable ignore) {
+            try {
+                MapsInitializer.initialize(context);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     @Override
@@ -126,59 +152,163 @@ public class GoogleMapsProvider implements IMapsProvider {
                 googleMap.setMapType(GoogleMap.MAP_TYPE_NONE);
                 final int type = currentLotusMapType;
                 final boolean dark = currentLotusDark;
-                UrlTileProvider baseProvider = new UrlTileProvider(256, 256) {
-                    @Override
-                    public URL getTileUrl(int x, int y, int zoom) {
-                        try {
-                            int maxTile = 1 << zoom;
-                            if (x < 0 || y < 0 || x >= maxTile || y >= maxTile || zoom > 19) {
-                                return null;
-                            }
-                            if (type == MAP_TYPE_SATELLITE || type == MAP_TYPE_HYBRID) {
-                                return new URL(String.format(Locale.US,
-                                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%d/%d/%d",
-                                        zoom, y, x));
-                            }
-                            char sub = (char) ('a' + ((x + y) & 3));
-                            String stylePath = dark ? "dark_all" : "rastertiles/voyager";
-                            return new URL(String.format(Locale.US,
-                                    "https://%c.basemaps.cartocdn.com/%s/%d/%d/%d@2x.png",
-                                    sub, stylePath, zoom, x, y));
-                        } catch (Throwable ignore) {
-                            return null;
-                        }
-                    }
-                };
+                TileProvider baseProvider = new LotusCachedTileProvider(type, dark, false);
                 lotusBaseOverlay = googleMap.addTileOverlay(new TileOverlayOptions()
                         .tileProvider(baseProvider)
                         .zIndex(-2f)
-                        .fadeIn(true));
+                        .fadeIn(false));
 
                 if (type == MAP_TYPE_HYBRID) {
-                    UrlTileProvider labelsProvider = new UrlTileProvider(256, 256) {
-                        @Override
-                        public URL getTileUrl(int x, int y, int zoom) {
-                            try {
-                                int maxTile = 1 << zoom;
-                                if (x < 0 || y < 0 || x >= maxTile || y >= maxTile || zoom > 19) {
-                                    return null;
-                                }
-                                char sub = (char) ('a' + ((x + y) & 3));
-                                return new URL(String.format(Locale.US,
-                                        "https://%c.basemaps.cartocdn.com/rastertiles/voyager_only_labels/%d/%d/%d@2x.png",
-                                        sub, zoom, x, y));
-                            } catch (Throwable ignore) {
-                                return null;
-                            }
-                        }
-                    };
+                    TileProvider labelsProvider = new LotusCachedTileProvider(type, dark, true);
                     lotusLabelsOverlay = googleMap.addTileOverlay(new TileOverlayOptions()
                             .tileProvider(labelsProvider)
                             .zIndex(-1f)
-                            .fadeIn(true));
+                            .fadeIn(false));
                 }
             } catch (Throwable e) {
                 FileLog.e("GoogleMapsProvider.applyLotusTileOverlay", e);
+            }
+        }
+
+        private static final class LotusCachedTileProvider implements TileProvider {
+            private final int mapType;
+            private final boolean dark;
+            private final boolean labelsOnly;
+
+            LotusCachedTileProvider(int mapType, boolean dark, boolean labelsOnly) {
+                this.mapType = mapType;
+                this.dark = dark;
+                this.labelsOnly = labelsOnly;
+            }
+
+            @Override
+            public Tile getTile(int x, int y, int zoom) {
+                int maxTile = 1 << zoom;
+                if (zoom < 0 || zoom > 19 || x < 0 || y < 0 || x >= maxTile || y >= maxTile) {
+                    return NO_TILE;
+                }
+                String styleKey = labelsOnly ? "lbl" : ((mapType == MAP_TYPE_SATELLITE || mapType == MAP_TYPE_HYBRID) ? "sat" : (dark ? "drk" : "lgt"));
+                String cacheKey = styleKey + "_" + zoom + "_" + x + "_" + y;
+
+                byte[] cached = TILE_MEM_CACHE.get(cacheKey);
+                if (cached != null && cached.length > 0) {
+                    return new Tile(256, 256, cached);
+                }
+
+                File diskFile = getDiskCacheFile(cacheKey);
+                if (diskFile != null && diskFile.isFile() && diskFile.length() > 64) {
+                    byte[] diskBytes = readFileBytes(diskFile);
+                    if (diskBytes != null && diskBytes.length > 64) {
+                        TILE_MEM_CACHE.put(cacheKey, diskBytes);
+                        return new Tile(256, 256, diskBytes);
+                    }
+                }
+
+                String[] urls = buildMirrorUrls(x, y, zoom);
+                for (int i = 0; i < urls.length; i++) {
+                    byte[] data = fetchTileBytes(urls[i]);
+                    if (data != null && data.length > 64) {
+                        TILE_MEM_CACHE.put(cacheKey, data);
+                        if (diskFile != null) {
+                            writeFileBytesQuietly(diskFile, data);
+                        }
+                        return new Tile(256, 256, data);
+                    }
+                }
+                return NO_TILE;
+            }
+
+            private String[] buildMirrorUrls(int x, int y, int zoom) {
+                char sub = (char) ('a' + ((x + y) & 3));
+                if (labelsOnly) {
+                    return new String[]{
+                            String.format(Locale.US, "https://%c.basemaps.cartocdn.com/rastertiles/voyager_only_labels/%d/%d/%d.png", sub, zoom, x, y)
+                    };
+                }
+                if (mapType == MAP_TYPE_SATELLITE || mapType == MAP_TYPE_HYBRID) {
+                    return new String[]{
+                            String.format(Locale.US, "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%d/%d/%d", zoom, y, x),
+                            String.format(Locale.US, "https://tile.openstreetmap.org/%d/%d/%d.png", zoom, x, y)
+                    };
+                }
+                if (dark) {
+                    return new String[]{
+                            String.format(Locale.US, "https://%c.basemaps.cartocdn.com/dark_all/%d/%d/%d.png", sub, zoom, x, y),
+                            String.format(Locale.US, "https://tile.openstreetmap.org/%d/%d/%d.png", zoom, x, y),
+                            String.format(Locale.US, "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/%d/%d/%d", zoom, y, x)
+                    };
+                }
+                return new String[]{
+                        String.format(Locale.US, "https://tile.openstreetmap.org/%d/%d/%d.png", zoom, x, y),
+                        String.format(Locale.US, "https://%c.basemaps.cartocdn.com/rastertiles/voyager/%d/%d/%d.png", sub, zoom, x, y),
+                        String.format(Locale.US, "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/%d/%d/%d", zoom, y, x)
+                };
+            }
+
+            private static byte[] fetchTileBytes(String urlStr) {
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                    conn.setConnectTimeout(3500);
+                    conn.setReadTimeout(4500);
+                    conn.setRequestProperty("User-Agent", "LotusGram/13.4.6 (Android; Telegram Fork)");
+                    conn.setRequestProperty("Accept", "image/png,image/*;q=0.8");
+                    if (conn.getResponseCode() != 200) {
+                        return null;
+                    }
+                    try (InputStream is = conn.getInputStream();
+                         ByteArrayOutputStream out = new ByteArrayOutputStream(8192)) {
+                        byte[] buf = new byte[4096];
+                        int n;
+                        while ((n = is.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                            if (out.size() > 512 * 1024) return null;
+                        }
+                        return out.toByteArray();
+                    }
+                } catch (Throwable ignore) {
+                    return null;
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }
+
+            private static File getDiskCacheFile(String key) {
+                try {
+                    Context ctx = ApplicationLoader.applicationContext;
+                    if (ctx == null) return null;
+                    File dir = new File(ctx.getCacheDir(), "lotus_map_tiles");
+                    if (!dir.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        dir.mkdirs();
+                    }
+                    return new File(dir, key + ".png");
+                } catch (Throwable ignore) {
+                    return null;
+                }
+            }
+
+            private static byte[] readFileBytes(File f) {
+                try (FileInputStream fis = new FileInputStream(f);
+                     ByteArrayOutputStream out = new ByteArrayOutputStream((int) f.length())) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = fis.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                    return out.toByteArray();
+                } catch (Throwable ignore) {
+                    return null;
+                }
+            }
+
+            private static void writeFileBytesQuietly(File f, byte[] data) {
+                try (FileOutputStream fos = new FileOutputStream(f)) {
+                    fos.write(data);
+                } catch (Throwable ignore) {
+                }
             }
         }
 

@@ -470,6 +470,7 @@ public class LotusPluginCell extends FrameLayout implements Theme.Colorable {
             UItem item = UItem.ofFactory(Factory.class);
             item.id = id;
             item.object = data;
+            item.transparent = true;
             return item;
         }
     }

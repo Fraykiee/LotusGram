@@ -280,13 +280,16 @@ public class ApplicationLoader extends Application {
         }
 
         MediaController.getInstance();
-        for (int a : activeAccounts) {
-            if (a == 0 || a == UserConfig.selectedAccount || UserConfig.getInstance(a).isClientActivated()) {
-                ContactsController.getInstance(a).checkAppAccount();
-                DownloadController.getInstance(a);
+        final int[] startupAccounts = activeAccounts;
+        AndroidUtilities.runOnUIThread(() -> {
+            for (int a : startupAccounts) {
+                if (a == 0 || a == UserConfig.selectedAccount || UserConfig.getInstance(a).isClientActivated()) {
+                    ContactsController.getInstance(a).checkAppAccount();
+                    DownloadController.getInstance(a);
+                }
             }
-        }
-        BillingController.getInstance().startConnection();
+            BillingController.getInstance().startConnection();
+        }, 650);
         Utilities.globalQueue.postRunnable(() ->
                 org.telegram.utils.lotus.LotusWsProxyServer.getInstance().syncWithSetting());
         // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
@@ -440,6 +443,7 @@ public class ApplicationLoader extends Application {
         if (level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_BACKGROUND) {
             try {
                 org.telegram.utils.lotus.LotusIconPackManager.getInstance().trimMemory();
+                GoogleMapsProvider.trimTileCache();
             } catch (Throwable ignore) {
             }
         }

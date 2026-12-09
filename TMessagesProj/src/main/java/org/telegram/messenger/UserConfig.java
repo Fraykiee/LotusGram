@@ -28,8 +28,8 @@ import java.util.Set;
 public class UserConfig extends BaseController {
 
     public static int selectedAccount;
-    public final static int MAX_ACCOUNT_DEFAULT_COUNT = 200;
-    public final static int MAX_ACCOUNT_COUNT = 200;
+    public final static int MAX_ACCOUNT_DEFAULT_COUNT = 15;
+    public final static int MAX_ACCOUNT_COUNT = 15;
 
     private static final String LOTUS_SLOTS_PREFS = "lotus_account_slots";
     private static final String LOTUS_SLOTS_KEY = "known_slots";
@@ -468,6 +468,9 @@ public class UserConfig extends BaseController {
             SharedPreferences preferences = getPreferences();
             if (currentAccount == 0) {
                 selectedAccount = preferences.getInt("selectedAccount", 0);
+                if (selectedAccount < 0 || selectedAccount >= MAX_ACCOUNT_COUNT) {
+                    selectedAccount = 0;
+                }
             }
             registeredForPush = preferences.getBoolean("registeredForPush", false);
             lastSendMessageId = preferences.getInt("lastSendMessageId", -210000);
