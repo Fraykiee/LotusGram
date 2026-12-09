@@ -90,6 +90,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
     private static final int ID_TRANSLATOR = 34;
     private static final int ID_ICON_PACKS = 35;
     private static final int ID_WHISPER_KEY = 36;
+    private static final int ID_THEME_PRESETS = 37;
 
     private static final int[] DELETED_SWATCH_COLORS = {
             0xFF8E9AA4, 0xFFF42A2A, 0xFFDE3B3B, 0xFFDA3272,
@@ -240,6 +241,11 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asHeader(getString(R.string.LotusStyleAndPlayerSection)));
+        items.add(LotusSettingsUI.LotusActionCell.Factory.of(
+                ID_THEME_PRESETS, R.drawable.msg_palette, 0xFFF472B6,
+                "Пресеты тем LotusGram",
+                "Готовые стили в 1 тап (AMOLED Pink, Midnight, Cyber, Sakura)",
+                "6 стилей"));
         if (accentSwatchesView != null) {
             items.add(UItem.asCustom(accentSwatchesView, 54));
         }
@@ -454,6 +460,9 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             }
         };
         switch (item.id) {
+            case ID_THEME_PRESETS:
+                showLotusThemePresetsDialog();
+                return;
             case ID_TRANSLUCENT_DELETED:
                 SharedSettings.translucentDeleted.toggle();
                 if (deletedPreviewView != null) {
@@ -627,6 +636,58 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                                 }
                             });
                 });
+    }
+
+    private void showLotusThemePresetsDialog() {
+        if (getParentActivity() == null) return;
+        final String[] names = {
+                "🌸 AMOLED Pink Lotus (Тёмная · Розовый)",
+                "🌌 Midnight Glass (Тёмная · Индиго)",
+                "⚡ Cyber Violet (Тёмная · Неон-фиолет)",
+                "🌿 Emerald Matrix (Тёмная · Изумруд)",
+                "🌅 Sunset Amber (Тёмная · Янтарь)",
+                "🌷 Sakura Light (Светлая · Сакура)"
+        };
+        final String[] baseThemes = {"Night", "Night", "Night", "Night", "Night", "Blue"};
+        final int[] accents = {0xFFF472B6, 0xFF6366F1, 0xFFA855F7, 0xFF10B981, 0xFFF59E0B, 0xFFEC4899};
+        final int[] bubbleRadii = {18, 16, 14, 16, 18, 18};
+        final int[] avatarCorners = {28, 24, 20, 24, 28, 28};
+
+        int curAccent = SharedSettings.lotusAccentColor.get();
+        int curSel = -1;
+        for (int i = 0; i < accents.length; i++) {
+            if (accents[i] == curAccent) {
+                curSel = i;
+                break;
+            }
+        }
+        LotusSettingsActivity.showRadioChoiceDialog(this, "Пресеты тем LotusGram", names, curSel, idx -> {
+            if (idx < 0 || idx >= names.length) return;
+            try {
+                Theme.ThemeInfo ti = Theme.getTheme(baseThemes[idx]);
+                if (ti != null) {
+                    Theme.applyTheme(ti, false);
+                    Theme.saveCurrentTheme(ti, false, false, false);
+                }
+            } catch (Throwable ignore) {
+            }
+            SharedSettings.lotusAccentColor.set(accents[idx]);
+            SharedSettings.setBubbleRadius(bubbleRadii[idx]);
+            SharedSettings.avatarCorners.set(avatarCorners[idx]);
+            if (bubbleRadiusSliderView != null) bubbleRadiusSliderView.invalidate();
+            if (avatarCornersSliderView != null) avatarCornersSliderView.invalidate();
+            if (stickerPreviewView != null) stickerPreviewView.invalidate();
+            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
+            if (getParentLayout() != null) {
+                getParentLayout().rebuildAllFragmentViews(false, false);
+            }
+            if (listView != null && listView.adapter != null) {
+                listView.adapter.update(true);
+            }
+            org.telegram.ui.Components.BulletinFactory.of(this)
+                    .createSimpleBulletin(R.raw.contact_check, names[idx])
+                    .show();
+        });
     }
 
     private String getCustomFontLabel(String key) {

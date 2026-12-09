@@ -172,6 +172,127 @@ public final class LotusWsProxyServer {
         }
     }
 
+    public static final class PingReport {
+        public final int okCount;
+        public final int avgMs;
+        public final String details;
+
+        public PingReport(int okCount, int avgMs, String details) {
+            this.okCount = okCount;
+            this.avgMs = avgMs;
+            this.details = details;
+        }
+    }
+
+    public void runPingTestAsync(org.telegram.messenger.Utilities.Callback<PingReport> callback) {
+        Thread t = new Thread(() -> {
+            final String[] lines = new String[5];
+            final int[] latencies = new int[5];
+            Thread[] workers = new Thread[5];
+            for (int i = 0; i < 5; i++) {
+                final int dc = i + 1;
+                final int idx = i;
+                workers[i] = new Thread(() -> {
+                    long t0 = android.os.SystemClock.elapsedRealtime();
+                    String route = null;
+                    RawWsClient ws = null;
+                    try {
+                        String customHost = SharedSettings.lotusWsProxyCustomHost.get();
+                        if (!TextUtils.isEmpty(customHost)) {
+                            String clean = customHost.trim()
+                                    .replace("https://", "").replace("http://", "")
+                                    .replace("wss://", "").replace("ws://", "");
+                            int slash = clean.indexOf('/');
+                            if (slash > 0) clean = clean.substring(0, slash);
+                            if (!clean.isEmpty()) {
+                                try {
+                                    ws = RawWsClient.connect(clean, clean, clean, "/apiws", true, 3500);
+                                    route = "Custom WSS";
+                                } catch (Throwable ignore) {
+                                    ws = RawWsClient.connect(clean, clean, clean, "/apiws", false, 3000);
+                                    route = "Custom WS";
+                                }
+                            }
+                        }
+                        if (ws == null) {
+                            String dom = "kws" + dc + ".web.telegram.org";
+                            String edgeIp = getWsRedirectIp(dc, false);
+                            try {
+                                ws = RawWsClient.connect(edgeIp, dom, dom, "/apiws", true, 3500);
+                                route = "Edge WSS";
+                            } catch (Throwable ignore) {
+                                try {
+                                    ws = RawWsClient.connect(dom, dom, dom, "/apiws", true, 3500);
+                                    route = "Direct WSS";
+                                } catch (Throwable ignore2) {
+                                    if (!CFPROXY_DOMAINS.isEmpty()) {
+                                        String cfDom = CFPROXY_DOMAINS.get(idx % CFPROXY_DOMAINS.size());
+                                        try {
+                                            ws = RawWsClient.connect(cfDom, cfDom, cfDom, "/apiws", true, 3000);
+                                            route = "CF WSS";
+                                        } catch (Throwable ignore3) {
+                                            ws = RawWsClient.connect(cfDom, cfDom, cfDom, "/apiws", false, 3000);
+                                            route = "CF WS";
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Throwable ignore) {
+                    } finally {
+                        if (ws != null) {
+                            ws.closeQuietly();
+                        }
+                    }
+                    int ms = (int) (android.os.SystemClock.elapsedRealtime() - t0);
+                    if (route != null) {
+                        latencies[idx] = ms;
+                        lines[idx] = "✅ DC" + dc + " (" + route + "): " + ms + " ms";
+                    } else {
+                        latencies[idx] = -1;
+                        lines[idx] = "❌ DC" + dc + ": недоступен / таймаут";
+                    }
+                }, "LotusWsPingDC" + dc);
+                workers[i].setDaemon(true);
+                workers[i].start();
+            }
+            for (Thread w : workers) {
+                try {
+                    w.join(12000);
+                } catch (InterruptedException ignore) {
+                }
+            }
+            int ok = 0;
+            int sum = 0;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 5; i++) {
+                if (latencies[i] >= 0) {
+                    ok++;
+                    sum += latencies[i];
+                }
+                sb.append(lines[i] != null ? lines[i] : ("❌ DC" + (i + 1) + ": таймаут")).append("\n");
+            }
+            int avg = ok > 0 ? (sum / ok) : -1;
+            sb.append("\n");
+            if (ok >= 4) {
+                sb.append("Итог: ").append(ok).append("/5 DC доступны (ср. ").append(avg).append(" мс) — обход работает отлично!");
+            } else if (ok > 0) {
+                sb.append("Итог: ").append(ok).append("/5 DC доступны (ср. ").append(avg).append(" мс). Можно указать свой CF Worker для лучшей стабильности.");
+            } else {
+                sb.append("Итог: 0/5 DC не ответили. Укажите свой Cloudflare Worker хост или проверьте сеть.");
+            }
+            addLog("Ping test: " + ok + "/5 OK" + (avg >= 0 ? (" avg=" + avg + "ms") : ""));
+            PingReport report = new PingReport(ok, avg, sb.toString().trim());
+            AndroidUtilities.runOnUIThread(() -> {
+                if (callback != null) {
+                    callback.run(report);
+                }
+            });
+        }, "LotusWsPingRunner");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public void syncWithSetting() {
         if (SharedSettings.lotusWsProxyEnabled.get()) {
             start();

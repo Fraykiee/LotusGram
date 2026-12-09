@@ -38,6 +38,10 @@ public class LotusWsProxyActivity extends UniversalFragment {
     private static final int ID_PORT = 5;
     private static final int ID_VIEW_LOGS = 6;
     private static final int ID_CLEAR_LOGS = 7;
+    private static final int ID_PING_TEST = 8;
+
+    private boolean pingTesting = false;
+    private String lastPingBadge = null;
 
     @Override
     protected boolean useSimpleActionBar() {
@@ -101,6 +105,11 @@ public class LotusWsProxyActivity extends UniversalFragment {
                     "127.0.0.1:" + srv.getBoundPort(),
                     null));
         }
+        items.add(LotusSettingsUI.LotusActionCell.Factory.of(
+                ID_PING_TEST, R.drawable.msg_speed, 0xFFF59E0B,
+                "Тест пинга DC1–DC5",
+                "Проверить скорость и доступность обхода без VPN",
+                pingTesting ? "Проверка..." : (lastPingBadge != null ? lastPingBadge : "Запустить")));
 
         items.add(UItem.asHeader(getString(R.string.LotusGeneral)));
         String host = SharedSettings.lotusWsProxyCustomHost.get();
@@ -158,7 +167,38 @@ public class LotusWsProxyActivity extends UniversalFragment {
                 srv.clearLogs();
                 BulletinFactory.of(this).createSimpleBulletin(R.raw.ic_delete, getString(R.string.LotusWsProxyClearLogs)).show();
                 break;
+            case ID_PING_TEST:
+                runPingTest();
+                break;
         }
+    }
+
+    private void runPingTest() {
+        if (pingTesting) return;
+        pingTesting = true;
+        if (listView != null && listView.adapter != null) {
+            listView.adapter.update(true);
+        }
+        LotusWsProxyServer.getInstance().runPingTestAsync(report -> {
+            pingTesting = false;
+            lastPingBadge = report.okCount > 0
+                    ? (report.okCount + "/5 · " + report.avgMs + " ms")
+                    : "0/5 FAIL";
+            if (listView != null && listView.adapter != null) {
+                listView.adapter.update(true);
+            }
+            if (getParentActivity() == null) return;
+            new AlertDialog.Builder(getParentActivity(), getResourceProvider())
+                    .setTitle("Тест TG WS Proxy (DC1–DC5)")
+                    .setMessage(report.details)
+                    .setPositiveButton(getString(R.string.Copy), (d, w) -> {
+                        AndroidUtilities.addToClipboard(report.details);
+                        BulletinFactory.of(this).createCopyBulletin(getString(R.string.TextCopied)).show();
+                    })
+                    .setNeutralButton("Повторить", (d, w) -> runPingTest())
+                    .setNegativeButton(getString(R.string.OK), null)
+                    .show();
+        });
     }
 
     private void showHostDialog() {
