@@ -566,6 +566,18 @@ final class RoundVideoOverlayRenderer {
         if (watermarkProgram != null) watermarkProgram.release();
         GLES20.glDeleteTextures(textures.length, textures, 0);
         GLES20.glDeleteFramebuffers(frameBuffers.length, frameBuffers, 0);
+        if (lotusBurstTextureId != 0) {
+            int[] del = new int[]{lotusBurstTextureId};
+            GLES20.glDeleteTextures(1, del, 0);
+            lotusBurstTextureId = 0;
+            lotusBurstTextureAllocated = false;
+        }
+        if (lotusBurstBitmap != null) {
+            if (!lotusBurstBitmap.isRecycled()) {
+                lotusBurstBitmap.recycle();
+            }
+            lotusBurstBitmap = null;
+        }
     }
 
     private void renderTemporalBackground(
@@ -664,13 +676,15 @@ final class RoundVideoOverlayRenderer {
 
     private Bitmap lotusBurstBitmap;
     private int lotusBurstTextureId = 0;
+    private boolean lotusBurstTextureAllocated = false;
 
     private void renderLotusBurstOverlay() {
         if (!org.telegram.utils.lotus.LotusRoundBurstEngine.isActive() || copyProgram == null) {
             return;
         }
-        if (lotusBurstBitmap == null) {
+        if (lotusBurstBitmap == null || lotusBurstBitmap.isRecycled()) {
             lotusBurstBitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            lotusBurstTextureAllocated = false;
         }
         if (lotusBurstTextureId == 0) {
             int[] tex = new int[1];
@@ -681,11 +695,17 @@ final class RoundVideoOverlayRenderer {
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            lotusBurstTextureAllocated = false;
         }
         org.telegram.utils.lotus.LotusRoundBurstEngine.renderIntoBitmap(lotusBurstBitmap);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lotusBurstTextureId);
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, lotusBurstBitmap, 0);
+        if (!lotusBurstTextureAllocated) {
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, lotusBurstBitmap, 0);
+            lotusBurstTextureAllocated = true;
+        } else {
+            GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, lotusBurstBitmap);
+        }
 
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);

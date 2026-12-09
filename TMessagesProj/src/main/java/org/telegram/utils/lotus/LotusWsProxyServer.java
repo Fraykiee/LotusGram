@@ -37,7 +37,9 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -84,6 +86,12 @@ public final class LotusWsProxyServer {
     private static final List<String> CFPROXY_DOMAINS = decodeCfDomains();
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final ThreadLocal<SimpleDateFormat> LOG_TIME_FMT = new ThreadLocal<SimpleDateFormat>() {
+        @Override
+        protected SimpleDateFormat initialValue() {
+            return new SimpleDateFormat("HH:mm:ss", Locale.US);
+        }
+    };
     private static volatile LotusWsProxyServer instance;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -131,7 +139,8 @@ public final class LotusWsProxyServer {
     }
 
     public void addLog(String line) {
-        String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        SimpleDateFormat fmt = LOG_TIME_FMT.get();
+        String ts = fmt != null ? fmt.format(new Date()) : "";
         synchronized (logBuffer) {
             if (logBuffer.size() >= 80) {
                 logBuffer.removeFirst();
@@ -182,7 +191,18 @@ public final class LotusWsProxyServer {
         try {
             serverSocket = new ServerSocket(port, 64, InetAddress.getByName("127.0.0.1"));
             boundPort = serverSocket.getLocalPort();
-            pool = Executors.newCachedThreadPool();
+            ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                    4, 48, 30L, TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<>(128),
+                    r -> {
+                        Thread t = new Thread(r, "LotusWsProxyWorker");
+                        t.setDaemon(true);
+                        return t;
+                    },
+                    new ThreadPoolExecutor.DiscardOldestPolicy()
+            );
+            exec.allowCoreThreadTimeOut(true);
+            pool = exec;
             running.set(true);
 
             acceptThread = new Thread(this::acceptLoop, "LotusWsProxyAccept");
@@ -226,6 +246,16 @@ public final class LotusWsProxyServer {
                 SharedConfig.loadProxyList();
                 SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
                 if (enable) {
+                    // Clean up any stale SOCKS5 127.0.0.1 entry from older LotusGram builds on the same port
+                    for (int i = SharedConfig.proxyList.size() - 1; i >= 0; i--) {
+                        SharedConfig.ProxyInfo existing = SharedConfig.proxyList.get(i);
+                        if (existing != null
+                                && existing.settings.getType() == ProxySettings.Type.SOCKS5
+                                && "127.0.0.1".equals(existing.settings.getAddress())
+                                && existing.settings.getPort() == port) {
+                            SharedConfig.proxyList.remove(i);
+                        }
+                    }
                     ProxySettings ps = ProxySettings.builder()
                             .setType(ProxySettings.Type.MTPROTO)
                             .setAddress("127.0.0.1")
@@ -726,6 +756,14 @@ public final class LotusWsProxyServer {
                 parts.add(cipherChunk);
                 return parts;
             }
+            // Fast path: empty buffer + single complete packet (zero ByteArrayOutputStream copy)
+            if (cipherBuf.size() == 0) {
+                int singleLen = nextPacketLen(plainChunk, 0, plainChunk.length);
+                if (singleLen == plainChunk.length) {
+                    parts.add(cipherChunk);
+                    return parts;
+                }
+            }
             cipherBuf.write(cipherChunk, 0, cipherChunk.length);
             plainBuf.write(plainChunk, 0, plainChunk.length);
 
@@ -807,6 +845,8 @@ public final class LotusWsProxyServer {
         private final DataInputStream in;
         private final OutputStream out;
         private final Object writeLock = new Object();
+        private final byte[] maskBuf = new byte[4];
+        private byte[] sendScratch = new byte[4096];
 
         private RawWsClient(Socket socket, DataInputStream in, OutputStream out) {
             this.socket = socket;
@@ -816,56 +856,68 @@ public final class LotusWsProxyServer {
 
         static RawWsClient connect(String connectHost, String httpHost, String sniHost, String path, boolean useTls, int timeoutMs) throws IOException {
             Socket raw = new Socket();
-            raw.setTcpNoDelay(true);
-            raw.connect(new InetSocketAddress(connectHost, useTls ? 443 : 80), timeoutMs);
-            raw.setSoTimeout(timeoutMs);
-
             Socket sock = raw;
-            if (useTls) {
-                SSLSocketFactory sf = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                SSLSocket ssl = (SSLSocket) sf.createSocket(raw, sniHost, 443, true);
-                if (Build.VERSION.SDK_INT >= 24 && !TextUtils.isEmpty(sniHost)) {
-                    SSLParameters params = ssl.getSSLParameters();
-                    params.setServerNames(Collections.singletonList(new SNIHostName(sniHost)));
-                    ssl.setSSLParameters(params);
+            try {
+                raw.setTcpNoDelay(true);
+                raw.connect(new InetSocketAddress(connectHost, useTls ? 443 : 80), timeoutMs);
+                raw.setSoTimeout(timeoutMs);
+
+                if (useTls) {
+                    SSLSocketFactory sf = (SSLSocketFactory) SSLSocketFactory.getDefault();
+                    SSLSocket ssl = (SSLSocket) sf.createSocket(raw, sniHost, 443, true);
+                    if (Build.VERSION.SDK_INT >= 24 && !TextUtils.isEmpty(sniHost)) {
+                        SSLParameters params = ssl.getSSLParameters();
+                        params.setServerNames(Collections.singletonList(new SNIHostName(sniHost)));
+                        ssl.setSSLParameters(params);
+                    }
+                    ssl.startHandshake();
+                    sock = ssl;
                 }
-                ssl.startHandshake();
-                sock = ssl;
+
+                DataInputStream in = new DataInputStream(new BufferedInputStream(sock.getInputStream(), 32768));
+                OutputStream out = sock.getOutputStream();
+
+                byte[] keyBytes = new byte[16];
+                SECURE_RANDOM.nextBytes(keyBytes);
+                String wsKey = android.util.Base64.encodeToString(keyBytes, android.util.Base64.NO_WRAP);
+
+                String req = "GET " + path + " HTTP/1.1\r\n"
+                        + "Host: " + httpHost + "\r\n"
+                        + "Upgrade: websocket\r\n"
+                        + "Connection: Upgrade\r\n"
+                        + "Sec-WebSocket-Key: " + wsKey + "\r\n"
+                        + "Sec-WebSocket-Version: 13\r\n"
+                        + "Sec-WebSocket-Protocol: binary\r\n"
+                        + "Origin: https://web.telegram.org\r\n"
+                        + "User-Agent: Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36\r\n"
+                        + "\r\n";
+                out.write(req.getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+
+                String statusLine = readHttpLine(in);
+                if (statusLine == null || !statusLine.contains("101")) {
+                    throw new IOException("WS handshake rejected: " + statusLine);
+                }
+                while (true) {
+                    String line = readHttpLine(in);
+                    if (line == null || line.isEmpty()) break;
+                }
+
+                sock.setSoTimeout(0);
+                return new RawWsClient(sock, in, out);
+            } catch (IOException | RuntimeException e) {
+                try {
+                    sock.close();
+                } catch (Throwable ignore) {
+                }
+                if (sock != raw) {
+                    try {
+                        raw.close();
+                    } catch (Throwable ignore) {
+                    }
+                }
+                throw e;
             }
-
-            DataInputStream in = new DataInputStream(new BufferedInputStream(sock.getInputStream(), 32768));
-            OutputStream out = sock.getOutputStream();
-
-            byte[] keyBytes = new byte[16];
-            SECURE_RANDOM.nextBytes(keyBytes);
-            String wsKey = android.util.Base64.encodeToString(keyBytes, android.util.Base64.NO_WRAP);
-
-            String req = "GET " + path + " HTTP/1.1\r\n"
-                    + "Host: " + httpHost + "\r\n"
-                    + "Upgrade: websocket\r\n"
-                    + "Connection: Upgrade\r\n"
-                    + "Sec-WebSocket-Key: " + wsKey + "\r\n"
-                    + "Sec-WebSocket-Version: 13\r\n"
-                    + "Sec-WebSocket-Protocol: binary\r\n"
-                    + "Origin: https://web.telegram.org\r\n"
-                    + "User-Agent: Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36\r\n"
-                    + "\r\n";
-            out.write(req.getBytes(StandardCharsets.US_ASCII));
-            out.flush();
-
-            String statusLine = readHttpLine(in);
-            if (statusLine == null || !statusLine.contains("101")) {
-                sock.close();
-                throw new IOException("WS handshake rejected: " + statusLine);
-            }
-            // Drain HTTP response headers until empty line
-            while (true) {
-                String line = readHttpLine(in);
-                if (line == null || line.isEmpty()) break;
-            }
-
-            sock.setSoTimeout(0);
-            return new RawWsClient(sock, in, out);
         }
 
         private static String readHttpLine(InputStream in) throws IOException {
@@ -891,10 +943,8 @@ public final class LotusWsProxyServer {
 
         private void sendFrame(int opcode, byte[] data) throws IOException {
             int len = data.length;
-            byte[] mask = new byte[4];
-            SECURE_RANDOM.nextBytes(mask);
-
             synchronized (writeLock) {
+                SECURE_RANDOM.nextBytes(maskBuf);
                 out.write(0x80 | (opcode & 0x0F));
                 if (len < 126) {
                     out.write(0x80 | len);
@@ -913,12 +963,16 @@ public final class LotusWsProxyServer {
                     out.write((len >>> 8) & 0xFF);
                     out.write(len & 0xFF);
                 }
-                out.write(mask);
-                byte[] masked = new byte[len];
-                for (int i = 0; i < len; i++) {
-                    masked[i] = (byte) (data[i] ^ mask[i & 3]);
+                out.write(maskBuf);
+                if (len > 0) {
+                    if (sendScratch.length < len) {
+                        sendScratch = new byte[Math.max(len, sendScratch.length * 2)];
+                    }
+                    for (int i = 0; i < len; i++) {
+                        sendScratch[i] = (byte) (data[i] ^ maskBuf[i & 3]);
+                    }
+                    out.write(sendScratch, 0, len);
                 }
-                out.write(masked);
                 out.flush();
             }
         }

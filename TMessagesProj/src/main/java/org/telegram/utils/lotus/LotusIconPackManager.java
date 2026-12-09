@@ -154,6 +154,11 @@ public final class LotusIconPackManager {
         getActivePack();
     }
 
+    public void trimMemory() {
+        customBitmapCache.evictAll();
+        styledBitmapCache.evictAll();
+    }
+
     public void setActivePackId(@NonNull String packId) {
         SharedSettings.lotusIconPack.set(packId);
         refreshActiveCache();

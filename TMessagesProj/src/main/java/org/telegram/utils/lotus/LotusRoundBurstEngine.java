@@ -16,9 +16,12 @@ import org.telegram.utils.settings.SharedSettings;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Live iPhone-style burst effects engine for Round Video recording.
@@ -118,6 +121,41 @@ public final class LotusRoundBurstEngine {
     private static final List<ActiveAudioClip> activeAudioClips = new ArrayList<>();
     private static final Object LOCK = new Object();
     private static final Object AUDIO_LOCK = new Object();
+
+    private static final ExecutorService SOUND_EXECUTOR = createSoundExecutor();
+
+    private static ExecutorService createSoundExecutor() {
+        ThreadPoolExecutor ex = new ThreadPoolExecutor(
+                0, 2, 15L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(4),
+                r -> {
+                    Thread t = new Thread(r, "LotusBurstSoundPreview");
+                    t.setDaemon(true);
+                    return t;
+                },
+                new ThreadPoolExecutor.DiscardOldestPolicy()
+        );
+        return ex;
+    }
+
+    private static final class RenderScratch {
+        final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint sparkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final ArrayList<ActiveBurst> snapshot = new ArrayList<>(MAX_CONCURRENT_BURSTS);
+        Canvas offscreenCanvas;
+        Bitmap boundBitmap;
+
+        RenderScratch() {
+            textPaint.setTextAlign(Paint.Align.CENTER);
+        }
+    }
+
+    private static final ThreadLocal<RenderScratch> RENDER_SCRATCH = new ThreadLocal<RenderScratch>() {
+        @Override
+        protected RenderScratch initialValue() {
+            return new RenderScratch();
+        }
+    };
 
     public static void triggerRandom() {
         Effect[] values = Effect.values();
@@ -332,11 +370,10 @@ public final class LotusRoundBurstEngine {
         long now = SystemClock.uptimeMillis();
         synchronized (LOCK) {
             if (activeBursts.isEmpty()) return false;
-            Iterator<ActiveBurst> it = activeBursts.iterator();
-            while (it.hasNext()) {
-                ActiveBurst b = it.next();
+            for (int i = activeBursts.size() - 1; i >= 0; i--) {
+                ActiveBurst b = activeBursts.get(i);
                 if (now - b.startTimeMs >= b.durationMs) {
-                    it.remove();
+                    activeBursts.remove(i);
                 }
             }
             return !activeBursts.isEmpty();
@@ -346,23 +383,24 @@ public final class LotusRoundBurstEngine {
     public static void renderToCanvas(Canvas canvas, int width, int height) {
         if (width <= 0 || height <= 0) return;
         long now = SystemClock.uptimeMillis();
-        List<ActiveBurst> snapshot;
+        RenderScratch scratch = RENDER_SCRATCH.get();
+        if (scratch == null) return;
+        ArrayList<ActiveBurst> snapshot = scratch.snapshot;
+        snapshot.clear();
         synchronized (LOCK) {
             if (activeBursts.isEmpty()) return;
-            Iterator<ActiveBurst> it = activeBursts.iterator();
-            while (it.hasNext()) {
-                ActiveBurst b = it.next();
+            for (int i = activeBursts.size() - 1; i >= 0; i--) {
+                ActiveBurst b = activeBursts.get(i);
                 if (now - b.startTimeMs >= b.durationMs) {
-                    it.remove();
+                    activeBursts.remove(i);
                 }
             }
             if (activeBursts.isEmpty()) return;
-            snapshot = new ArrayList<>(activeBursts);
+            snapshot.addAll(activeBursts);
         }
 
-        Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        Paint sparkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint textPaint = scratch.textPaint;
+        Paint sparkPaint = scratch.sparkPaint;
         int minDim = Math.min(width, height);
 
         for (int bIdx = 0; bIdx < snapshot.size(); bIdx++) {
@@ -421,7 +459,17 @@ public final class LotusRoundBurstEngine {
     public static void renderIntoBitmap(Bitmap bmp) {
         if (bmp == null || bmp.isRecycled()) return;
         bmp.eraseColor(Color.TRANSPARENT);
-        Canvas c = new Canvas(bmp);
+        RenderScratch scratch = RENDER_SCRATCH.get();
+        Canvas c;
+        if (scratch != null) {
+            if (scratch.offscreenCanvas == null || scratch.boundBitmap != bmp) {
+                scratch.offscreenCanvas = new Canvas(bmp);
+                scratch.boundBitmap = bmp;
+            }
+            c = scratch.offscreenCanvas;
+        } else {
+            c = new Canvas(bmp);
+        }
         renderToCanvas(c, bmp.getWidth(), bmp.getHeight());
     }
 
@@ -452,11 +500,9 @@ public final class LotusRoundBurstEngine {
                 pcmBuffer.putShort(byteIdx, (short) mixed);
             }
 
-            Iterator<ActiveAudioClip> it = activeAudioClips.iterator();
-            while (it.hasNext()) {
-                ActiveAudioClip clip = it.next();
-                if (clip.offset >= clip.pcm.length) {
-                    it.remove();
+            for (int c = activeAudioClips.size() - 1; c >= 0; c--) {
+                if (activeAudioClips.get(c).offset >= activeAudioClips.get(c).pcm.length) {
+                    activeAudioClips.remove(c);
                 }
             }
             pcmBuffer.order(prevOrder);
@@ -578,7 +624,7 @@ public final class LotusRoundBurstEngine {
     }
 
     private static void playPcmOnSpeakerAsync(short[] pcm) {
-        Thread t = new Thread(() -> {
+        SOUND_EXECUTOR.execute(() -> {
             AudioTrack track = null;
             try {
                 int bufSize = Math.max(pcm.length * 2, AudioTrack.getMinBufferSize(
@@ -616,8 +662,6 @@ public final class LotusRoundBurstEngine {
                     }
                 }
             }
-        }, "LotusBurstSoundPreview");
-        t.setDaemon(true);
-        t.start();
+        });
     }
 }

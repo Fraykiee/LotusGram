@@ -610,6 +610,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
             upload = null;
         }
         setScreenFlashEnabled(false);
+        org.telegram.utils.lotus.LotusRoundBurstEngine.clear();
         MediaController.getInstance().requestRecordAudioFocus(false);
         startHeavyOperations();
     }
@@ -844,6 +845,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
         postRecordStopped(byGesture ? 0 : 6);
         if (upload != null) upload.release(true);
         upload = null;
+        org.telegram.utils.lotus.LotusRoundBurstEngine.clear();
         MediaController.getInstance().requestRecordAudioFocus(false);
         startAnimation(false, false);
     }

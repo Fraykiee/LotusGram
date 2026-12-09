@@ -69,6 +69,8 @@ public final class LotusSnowOverlayView extends View implements NotificationCent
     private int lastHeight;
     private int lastIntensity = -1;
     private int lastEffect = -1;
+    private boolean windowVisible = true;
+    private int topGlowHeightPx;
 
     public LotusSnowOverlayView(Context context) {
         super(context);
@@ -78,7 +80,18 @@ public final class LotusSnowOverlayView extends View implements NotificationCent
         fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        topGlowHeightPx = AndroidUtilities.dp(84);
         syncEnabledState();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        windowVisible = (visibility == VISIBLE);
+        if (windowVisible && SharedSettings.forceSnow.get()) {
+            lastFrameMs = SystemClock.uptimeMillis();
+            postInvalidateOnAnimation();
+        }
     }
 
     @Override
@@ -247,7 +260,7 @@ public final class LotusSnowOverlayView extends View implements NotificationCent
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (!SharedSettings.forceSnow.get() || lastWidth <= 0 || lastHeight <= 0) {
+        if (!windowVisible || !SharedSettings.forceSnow.get() || lastWidth <= 0 || lastHeight <= 0) {
             return;
         }
         int intensity = SharedSettings.lotusSnowIntensity.get();
@@ -262,9 +275,12 @@ public final class LotusSnowOverlayView extends View implements NotificationCent
         lastFrameMs = now;
         float timeSec = now / 1000f;
 
-        canvas.drawRect(0, 0, lastWidth, AndroidUtilities.dp(84), topGlowPaint);
+        canvas.drawRect(0, 0, lastWidth, topGlowHeightPx, topGlowPaint);
 
         float density = AndroidUtilities.density;
+        if (effect == EFFECT_RAIN) {
+            strokePaint.setStrokeWidth(Math.max(1f, 1.1f * density));
+        }
         for (int i = 0; i < particles.length; i++) {
             Particle p = particles[i];
             p.y += p.speedY * dt;
@@ -290,7 +306,6 @@ public final class LotusSnowOverlayView extends View implements NotificationCent
                 case EFFECT_RAIN:
                     strokePaint.setColor(p.color);
                     strokePaint.setAlpha(p.alpha);
-                    strokePaint.setStrokeWidth(Math.max(1f, 1.1f * density));
                     canvas.drawLine(drawX, p.y, drawX - p.size * 0.18f, p.y + p.size, strokePaint);
                     break;
                 case EFFECT_STARS: {
