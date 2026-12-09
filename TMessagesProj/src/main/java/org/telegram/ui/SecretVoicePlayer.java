@@ -239,7 +239,9 @@ public class SecretVoicePlayer extends Dialog {
             WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
             WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS |
             WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION;
-        if (!BuildVars.DEBUG_PRIVATE_VERSION) {
+        boolean allowLotusCapture = org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get()
+                || org.telegram.utils.settings.SharedSettings.lotusBypassNoForwards.get();
+        if (!BuildVars.DEBUG_PRIVATE_VERSION && !allowLotusCapture) {
             params.flags |= WindowManager.LayoutParams.FLAG_SECURE;
             AndroidUtilities.logFlagSecure();
         }
@@ -572,6 +574,9 @@ public class SecretVoicePlayer extends Dialog {
             if (file == null || !file.exists()) {
                 return;
             }
+            if (org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get()) {
+                org.telegram.utils.lotus.LotusTtlMediaSaver.saveMessageMediaAsync(context, cell.getMessageObject().currentAccount, cell.getMessageObject(), true, false);
+            }
             player = new VideoPlayer();
             player.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
                 @Override
@@ -685,11 +690,34 @@ public class SecretVoicePlayer extends Dialog {
         }
         closeButton.setPadding(dp(12), dp(6), dp(12), dp(6));
         ScaleStateListAnimator.apply(closeButton);
-        closeButton.setText(LocaleController.getString(isOut ? R.string.VoiceOnceClose : R.string.VoiceOnceDeleteClose));
+        boolean saveTtlOn = org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get();
+        closeButton.setText(LocaleController.getString((isOut || saveTtlOn) ? R.string.VoiceOnceClose : R.string.VoiceOnceDeleteClose));
         closeButton.setOnClickListener(v -> {
             dismiss();
         });
         containerView.addView(closeButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER, 0, 0, 0, 18));
+
+        if (lotusSaveButton != null) {
+            containerView.removeView(lotusSaveButton);
+            lotusSaveButton = null;
+        }
+        lotusSaveButton = new TextView(context);
+        lotusSaveButton.setTextColor(0xFFFFFFFF);
+        lotusSaveButton.setTypeface(AndroidUtilities.bold());
+        if (Theme.isCurrentThemeDark()) {
+            lotusSaveButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(64, 0x33ffffff, 0x4dffffff));
+        } else {
+            lotusSaveButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(64, 0x44000000, 0x60000000));
+        }
+        lotusSaveButton.setPadding(dp(14), dp(6), dp(14), dp(6));
+        ScaleStateListAnimator.apply(lotusSaveButton);
+        lotusSaveButton.setText(LocaleController.getString(R.string.Save));
+        lotusSaveButton.setOnClickListener(v -> {
+            if (messageObject != null) {
+                org.telegram.utils.lotus.LotusTtlMediaSaver.saveMessageMediaAsync(context, messageObject.currentAccount, messageObject, true, true);
+            }
+        });
+        containerView.addView(lotusSaveButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER, 0, 0, 0, 62));
 
         if (!isOut && myCell != null && myCell.getMessageObject() != null && myCell.getMessageObject().messageOwner != null) {
             myCell.getMessageObject().messageOwner.media_unread = false;
@@ -745,6 +773,8 @@ public class SecretVoicePlayer extends Dialog {
 
     private boolean dismissing = false;
 
+    private TextView lotusSaveButton;
+
     private AlertDialog backDialog;
     @Override
     public void onBackPressed() {
@@ -753,7 +783,7 @@ public class SecretVoicePlayer extends Dialog {
             backDialog = null;
             return;
         }
-        if (!dismissing && messageObject != null && !messageObject.isOutOwner()) {
+        if (!dismissing && messageObject != null && !messageObject.isOutOwner() && !org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get()) {
             backDialog = new AlertDialog.Builder(getContext(), resourcesProvider)
                     .setTitle(LocaleController.getString(isRound ? R.string.VideoOnceCloseTitle : R.string.VoiceOnceCloseTitle))
                     .setMessage(LocaleController.getString(isRound ? R.string.VideoOnceCloseMessage : R.string.VoiceOnceCloseMessage))

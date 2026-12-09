@@ -712,6 +712,27 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
             nameTextView.setRightDrawable(null);
             nameTextView.setRightDrawableTopPadding(0);
         }
+        org.telegram.utils.lotus.LotusBadgesController.BadgeInfo lotusBadge = null;
+        if (currentUser != null && !currentUser.scam && !currentUser.fake) {
+            lotusBadge = org.telegram.utils.lotus.LotusBadgesController.getInstance().getBadgeForUser(currentUser.id);
+        } else if (currentChat != null && !currentChat.scam && !currentChat.fake) {
+            lotusBadge = org.telegram.utils.lotus.LotusBadgesController.getInstance().getBadgeForChat(currentChat.id);
+        }
+        Drawable lotusBadgeDrawable = lotusBadge != null
+                ? org.telegram.utils.lotus.LotusBadgesController.getInstance().getBadgeDrawable(lotusBadge, 18)
+                : null;
+        nameTextView.setRightDrawable2(lotusBadgeDrawable);
+        if (lotusBadgeDrawable != null) {
+            final org.telegram.utils.lotus.LotusBadgesController.BadgeInfo finalLotusBadge = lotusBadge;
+            nameTextView.setRightDrawable2OnClick(v -> {
+                org.telegram.ui.ActionBar.BaseFragment frag = org.telegram.ui.LaunchActivity.getSafeLastFragment();
+                if (frag != null) {
+                    org.telegram.utils.lotus.LotusBadgesController.showBadgeDialog(frag, finalLotusBadge);
+                }
+            });
+        } else {
+            nameTextView.setRightDrawable2OnClick(null);
+        }
         if (currentStatus != null) {
             statusTextView.setTextColor(statusColor);
             CharSequence status = currentStatus;
@@ -728,7 +749,7 @@ public class UserCell extends FrameLayout implements NotificationCenter.Notifica
                     statusTextView.setText(getString(R.string.BotStatusCantRead));
                 }
             } else {
-                if (currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() || currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime() || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id)) {
+                if ((currentUser.id == UserConfig.getInstance(currentAccount).getClientUserId() && !MessagesController.getInstance(currentAccount).isSelfOfflineForUi()) || currentUser.status != null && currentUser.status.expires > ConnectionsManager.getInstance(currentAccount).getCurrentTime() || MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(currentUser.id)) {
                     statusTextView.setTextColor(statusOnlineColor);
                     statusTextView.setText(getString(R.string.Online));
                 } else {

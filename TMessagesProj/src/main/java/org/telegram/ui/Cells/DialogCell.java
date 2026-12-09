@@ -134,6 +134,7 @@ import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.FilterCreateActivity;
 import org.telegram.ui.RightSlidingDialogContainer;
 import org.telegram.ui.Stars.StarsIntroActivity;
+import org.telegram.utils.lotus.LotusBadgesController;
 import org.telegram.ui.Stories.StoriesListPlaceProvider;
 import org.telegram.ui.Stories.StoriesUtilities;
 import org.telegram.ui.Stories.StoryViewer;
@@ -682,6 +683,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     private StaticLayout mentionLayout;
 
     private boolean drawVerified;
+    private Drawable lotusBadgeDrawable;
+    private int lotusBadgeLeft;
     private boolean drawBotVerified;
     private boolean drawPremium;
     private final View emojiStatusView;
@@ -863,7 +866,45 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
         }
         boolean isOnline = isOnline();
-        onlineProgress = isOnline ? 1.0f : 0.0f;
+        boolean showDot = isOnline || (getLotusLastSeenDotColor() != 0 && !showTtl);
+        onlineProgress = showDot ? 1.0f : 0.0f;
+    }
+
+    private int getLotusLastSeenDotColor() {
+        if (!org.telegram.utils.settings.SharedSettings.chatListLastSeenDot.get()) {
+            return 0;
+        }
+        if (isForumCell() || storyParams.drawnLive) {
+            return 0;
+        }
+        if (user == null || user.self || MessagesController.isSupportUser(user) || user.bot) {
+            return 0;
+        }
+        // Hide dot completely when user's status is "last seen recently" or hidden/empty
+        if (user.status instanceof TLRPC.TL_userStatusRecently || user.status instanceof TLRPC.TL_userStatusEmpty || user.status == null) {
+            return 0;
+        }
+        int wasOnline = 0;
+        if (user.status.expires > 0) {
+            wasOnline = user.status.expires;
+        }
+        if (wasOnline <= 0) {
+            wasOnline = org.telegram.utils.lotus.SpyController.getInstance().getLastSeen(currentAccount, user.id);
+        }
+        if (wasOnline > 0) {
+            int diff = Math.max(0, ConnectionsManager.getInstance(currentAccount).getCurrentTime() - wasOnline);
+            if (diff <= 30 * 60) {
+                return 0xFFFACC15; // Bright Yellow: within 30 minutes
+            } else if (diff <= 12 * 3600) {
+                return 0xFFFF6D00; // Deep Orange: 30 min - 12 hours
+            } else {
+                return 0xFFEF4444; // Red: yesterday / >12h ago
+            }
+        }
+        if (user.status instanceof TLRPC.TL_userStatusLastWeek || user.status instanceof TLRPC.TL_userStatusLastMonth) {
+            return 0xFFEF4444; // Red: long time ago
+        }
+        return 0;
     }
 
     private boolean isOnline() {
@@ -1350,6 +1391,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
         drawNameLock = false;
         drawVerified = false;
+        lotusBadgeDrawable = null;
         drawBotVerified = false;
         drawPremium = false;
         drawForwardIcon = false;
@@ -1470,7 +1512,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
             if (customDialog.unread_count != 0) {
                 drawCount = true;
-                countString = String.format("%d", customDialog.unread_count);
+                countString = LocaleController.formatDialogCount(customDialog.unread_count);
             } else {
                 drawCount = false;
             }
@@ -1586,6 +1628,17 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     }
                     if (dialogBotVerificationIcon != 0 && drawBotVerified) {
                         botVerification.set(dialogBotVerificationIcon, false);
+                    }
+                    if (drawScam == 0) {
+                        LotusBadgesController.BadgeInfo lotusBadge = null;
+                        if (chat != null) {
+                            lotusBadge = LotusBadgesController.getInstance().getBadgeForChat(chat.id);
+                        } else if (user != null && !UserObject.isUserSelf(user)) {
+                            lotusBadge = LotusBadgesController.getInstance().getBadgeForUser(user.id);
+                        }
+                        if (lotusBadge != null) {
+                            lotusBadgeDrawable = LotusBadgesController.getInstance().getBadgeDrawable(lotusBadge, 18);
+                        }
                     }
                 }
             }
@@ -2167,11 +2220,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         if (unreadCount > mentionCount) {
                             drawCount = true;
                             drawMention = false;
-                            countString = String.format("%d", unreadCount + mentionCount);
+                            countString = LocaleController.formatDialogCount(unreadCount + mentionCount);
                         } else {
                             drawCount = false;
                             drawMention = true;
-                            mentionString = String.format("%d", unreadCount + mentionCount);
+                            mentionString = LocaleController.formatDialogCount(unreadCount + mentionCount);
                         }
                     } else {
                         drawCount = false;
@@ -2185,7 +2238,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         showChecks = false;
                     } else if (unreadCount != 0) {
                         drawCount = true;
-                        countString = String.format("%d", unreadCount);
+                        countString = LocaleController.formatDialogCount(unreadCount);
                     } else if (markUnread) {
                         drawCount = true;
                         countString = "";
@@ -2435,6 +2488,14 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             nameAdditionalsForChannelSubscriber += w;
             if (LocaleController.isRTL) {
                 nameLeft += w;
+            }
+        }
+        if (lotusBadgeDrawable != null) {
+            int bw = dp(4 + 18);
+            nameWidth -= bw;
+            nameAdditionalsForChannelSubscriber += bw;
+            if (LocaleController.isRTL) {
+                nameLeft += bw;
             }
         }
         if (drawBotVerified) {
@@ -2905,6 +2966,17 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 } else {
                     nameMuteLeft = (int) (nameLeft + (nameWidth - widthpx) - dp(6) - Theme.dialogs_muteDrawable.getIntrinsicWidth());
                 }
+                if (lotusBadgeDrawable != null) {
+                    if (drawPremium) {
+                        int premiumW = emojiStatus != null ? emojiStatus.getEffectiveIntrinsicWidth() : dp(14);
+                        lotusBadgeLeft = nameMuteLeft - Math.min(dp(22), premiumW + dp(4));
+                    } else if (drawVerified) {
+                        lotusBadgeLeft = nameMuteLeft - dp(22);
+                    } else {
+                        lotusBadgeLeft = (int) (nameLeft + (nameWidth - widthpx) - dp(4 + 18));
+                    }
+                    nameMutedIconLeft = lotusBadgeLeft - dp(6) - Theme.dialogs_muteDrawable.getIntrinsicWidth();
+                }
                 if (left == 0) {
                     if (widthpx < nameWidth) {
                         nameLeft += (nameWidth - widthpx);
@@ -2988,12 +3060,25 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 if (drawBotVerified) {
                     nameLeft += dp(21);
                 }
-                if ((dialogMuted || true) || drawUnmute || drawVerified || drawPremium || drawScam != 0) {
+                if ((dialogMuted || true) || drawUnmute || drawVerified || drawPremium || drawScam != 0 || lotusBadgeDrawable != null) {
                     nameMuteLeft = (int) (nameLeft + left + dp(6));
                     if (drawPremium) {
-                        nameMutedIconLeft = nameMuteLeft + dp(24 + 6);
+                        int premiumW = emojiStatus != null ? emojiStatus.getEffectiveIntrinsicWidth() : dp(14);
+                        if (lotusBadgeDrawable != null) {
+                            lotusBadgeLeft = nameMuteLeft + Math.min(dp(22), premiumW + dp(2));
+                            nameMutedIconLeft = lotusBadgeLeft + dp(18 + 6);
+                        } else {
+                            nameMutedIconLeft = nameMuteLeft + Math.min(dp(24), premiumW + dp(2)) + dp(6);
+                        }
                     } else if (drawScam == DRAW_SCAM_SPAM) {
                         nameMutedIconLeft = nameMuteLeft + Theme.dialogs_spamDrawable.getIntrinsicWidth() + dp(6);
+                    } else if (lotusBadgeDrawable != null) {
+                        if (drawVerified) {
+                            lotusBadgeLeft = nameMuteLeft + Theme.dialogs_verifiedDrawable.getIntrinsicWidth() + dp(4);
+                        } else {
+                            lotusBadgeLeft = nameMuteLeft;
+                        }
+                        nameMutedIconLeft = lotusBadgeLeft + dp(18 + 6);
                     }
                 }
             }
@@ -3710,8 +3795,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     countAnimator.setInterpolator(CubicBezierInterpolator.DEFAULT);
                 }
                 if (drawCount && drawCount2 && countLayout != null) {
-                    String oldStr = String.format("%d", oldUnreadCount);
-                    String newStr = String.format("%d", unreadCount);
+                    String oldStr = LocaleController.formatDialogCount(oldUnreadCount);
+                    String newStr = LocaleController.formatDialogCount(unreadCount);
 
                     if (oldStr.length() == newStr.length()) {
                         SpannableStringBuilder oldSpannableStr = new SpannableStringBuilder(oldStr);
@@ -3776,9 +3861,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             } else if (drawCommunityAvatar) {
                 avatarRadius = dp(12);
             } else if (chat != null && chat.forum && currentDialogFolderId == 0 && !useFromUserAsAvatar || !isSavedDialog && user != null && user.self && MessagesController.getInstance(currentAccount).savedViewAsChats) {
-                avatarRadius = dp(16);
+                avatarRadius = Math.min(dp(16), org.telegram.utils.lotus.LotusTextUtils.getDialogAvatarRadiusPx());
             } else {
-                avatarRadius = dp(28);
+                avatarRadius = org.telegram.utils.lotus.LotusTextUtils.getDialogAvatarRadiusPx();
             }
 
             avatarImage.setRoundRadius(avatarRadius);
@@ -4526,7 +4611,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         invalidate();
                     }
                 }
-                int muteAnchor = drawPremium || drawScam == DRAW_SCAM_SPAM ? nameMutedIconLeft : nameMuteLeft;
+                int muteAnchor = (drawPremium || drawScam == DRAW_SCAM_SPAM || lotusBadgeDrawable != null) ? nameMutedIconLeft : nameMuteLeft;
                 float muteX = muteAnchor - dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 0 : 1);
                 float muteY = dp(SharedConfig.useThreeLinesLayout ? 13.5f : 17.5f);
                 if ((!(useForceThreeLines || SharedConfig.useThreeLinesLayout) || isForumCell()) && hasTags()) {
@@ -4608,6 +4693,14 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 final ScamDrawable scamDrawable = getScamDrawable(drawScam);
                 setDrawableBounds(scamDrawable, nameMuteLeft, y);
                 scamDrawable.draw(canvas);
+            }
+            if (lotusBadgeDrawable != null) {
+                int by = dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 12.5f : 15.5f) - dp(1);
+                if ((!(useForceThreeLines || SharedConfig.useThreeLinesLayout) || isForumCell()) && hasTags()) {
+                    by -= dp(9);
+                }
+                setDrawableBounds(lotusBadgeDrawable, lotusBadgeLeft, by);
+                lotusBadgeDrawable.draw(canvas);
             }
 
             if (drawReorder || reorderIconProgress != 0) {
@@ -5185,8 +5278,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
             if (user != null && !MessagesController.isSupportUser(user) && !user.bot) {
                 boolean isOnline = isOnline();
+                int statusDotColor = isOnline ? Theme.getColor(Theme.key_chats_onlineCircle, resourcesProvider) : getLotusLastSeenDotColor();
+                boolean showStatusDot = isOnline || (statusDotColor != 0 && !showTtl);
                 wasDrawnOnline = isOnline;
-                if (isOnline || onlineProgress != 0) {
+                if (showStatusDot || onlineProgress != 0) {
                     int top = (int) (storyParams.originalAvatarRect.bottom - dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 6 : 8));
                     int left;
                     if (LocaleController.isRTL) {
@@ -5197,9 +5292,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
 
                     Theme.dialogs_onlineCirclePaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
                     canvas.drawCircle(left, top, dp(7) * onlineProgress, Theme.dialogs_onlineCirclePaint);
-                    Theme.dialogs_onlineCirclePaint.setColor(Theme.getColor(Theme.key_chats_onlineCircle, resourcesProvider));
+                    Theme.dialogs_onlineCirclePaint.setColor(statusDotColor != 0 ? statusDotColor : Theme.getColor(Theme.key_chats_onlineCircle, resourcesProvider));
                     canvas.drawCircle(left, top, dp(5) * onlineProgress, Theme.dialogs_onlineCirclePaint);
-                    if (isOnline) {
+                    if (showStatusDot) {
                         if (onlineProgress < 1.0f) {
                             onlineProgress += 16f / 150.0f;
                             if (onlineProgress > 1.0f) {

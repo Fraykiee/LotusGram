@@ -16,6 +16,7 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -101,6 +102,20 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         counter.setGravity(Gravity.CENTER);
         counter.setTextColor(Color.WHITE);
         counter.setTextSize(dp(10));
+    }
+
+    public void updateLotusLabelVisibility() {
+        boolean hide = org.telegram.utils.settings.SharedSettings.hideNavLabels.get();
+        textView.setVisibility(hide ? View.GONE : View.VISIBLE);
+        if (tabAnimation == null && tabAnimationBot == null && backupImageView != null) {
+            backupImageView.setLayoutParams(hide
+                    ? LayoutHelper.createFrame(22, 22, Gravity.CENTER)
+                    : LayoutHelper.createFrame(22, 22, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 5, 0, 0));
+        } else {
+            imageView.setLayoutParams(hide
+                    ? LayoutHelper.createFrame(24, 24, Gravity.CENTER)
+                    : LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));
+        }
     }
 
     private boolean hasVisualWidth;
@@ -285,11 +300,16 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
         colorSelected = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
         colorSelectedText = Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider);
+        String curPack = org.telegram.utils.lotus.LotusIconPackManager.getInstance().getActivePackId();
+        if (!TextUtils.equals(lastLotusIconPackId, curPack)) {
+            checkPlayAnimation(false);
+        }
         applyColors();
         invalidate();
     }
 
 
+    private String lastLotusIconPackId;
     private boolean lastIsSelected;
     private int lastIconAnimationRaw;
     private long lastBotIconId;
@@ -333,6 +353,43 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
 
         if (tabAnimation == null) {
             return;
+        }
+
+        // LotusGram Icon Pack override for Lottie bottom & attach tabs
+        String activePackId = org.telegram.utils.lotus.LotusIconPackManager.getInstance().getActivePackId();
+        if (!org.telegram.utils.lotus.LotusIconPackManager.isDefaultPackFast()) {
+            int packDrawableRes = org.telegram.utils.lotus.LotusIconPackManager.getInstance().resolveTabAnimationDrawable(tabAnimation.name());
+            if (packDrawableRes != 0) {
+                boolean packChanged = !TextUtils.equals(lastLotusIconPackId, activePackId);
+                boolean selectionChanged = lastIsSelected != isSelected;
+                if (packChanged || lastIconAnimationRaw != -packDrawableRes) {
+                    imageView.clearAnimationDrawable();
+                    Drawable d = org.telegram.utils.lotus.LotusIconPackManager.getInstance().getDrawable(getContext(), packDrawableRes);
+                    if (d != null) {
+                        imageView.setImageDrawable(d.mutate());
+                    } else {
+                        imageView.setImageResource(packDrawableRes);
+                    }
+                    lastIconAnimationRaw = -packDrawableRes;
+                    lastLotusIconPackId = activePackId;
+                }
+                lastIsSelected = isSelected;
+                if (animated && selectionChanged) {
+                    imageView.animate().cancel();
+                    imageView.setScaleX(0.84f);
+                    imageView.setScaleY(0.84f);
+                    imageView.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                            .setInterpolator(CubicBezierInterpolator.EASE_OUT_BACK).start();
+                }
+                applyColors();
+                return;
+            }
+        } else if (!TextUtils.equals(lastLotusIconPackId, activePackId)) {
+            lastLotusIconPackId = activePackId;
+            if (lastIconAnimationRaw < 0) {
+                lastIconAnimationRaw = 0;
+                imageView.setImageDrawable(null);
+            }
         }
 
         if (tabAnimation.iconStatic != -1) {
@@ -475,6 +532,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         tab.textView.setText(LocaleController.getString(stringRes));
         tab.checkPlayAnimation(false);
         tab.imageView.setLayoutParams(LayoutHelper.createFrame(24, 24, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 4, 0, 0));
+        tab.updateLotusLabelVisibility();
         tab.colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
         tab.colorSelected = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
         tab.colorSelectedText = Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider);
@@ -496,6 +554,7 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         tab.backupImageView = backupImageView;
 
         tab.addView(backupImageView, LayoutHelper.createFrame(22, 22, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 5, 0, 0));
+        tab.updateLotusLabelVisibility();
         tab.colorDefault = Theme.getColor(Theme.key_glass_tabUnselected, resourcesProvider);
         tab.colorSelected = Theme.getColor(Theme.key_glass_tabSelected, resourcesProvider);
         tab.colorSelectedText = Theme.getColor(Theme.key_glass_tabSelectedText, resourcesProvider);

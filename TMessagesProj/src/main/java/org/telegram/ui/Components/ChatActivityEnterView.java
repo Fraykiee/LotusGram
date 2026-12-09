@@ -1145,17 +1145,12 @@ public class ChatActivityEnterView extends FrameLayout implements
                         return;
                     }
                 }
-                delegate.needStartRecordVideo(0, true, 0, 0, 0, 0, 0);
-                if (!recordingAudioVideo) {
-                    recordingAudioVideo = true;
-                    updateRecordInterface(RECORD_STATE_ENTER, true);
-                    if (recordCircle != null) {
-                        recordCircle.showWaves(false, false);
-                    }
-                    if (recordTimerView != null) {
-                        recordTimerView.reset();
-                    }
+                if (org.telegram.utils.settings.SharedSettings.roundVideoAskCameraBeforeRecord.get()) {
+                    calledRecordRunnable = false;
+                    showLotusRoundCameraPickerDialog();
+                    return;
                 }
+                startLotusRoundVideoRecording(null);
             } else {
                 if (Build.VERSION.SDK_INT >= 23 && parentActivity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     parentActivity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 3);
@@ -1199,6 +1194,61 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         }
     };
+
+    private ItemOptions lotusRoundCameraPopup;
+
+    private void showLotusRoundCameraPickerDialog() {
+        if (parentActivity == null || destroyed) {
+            return;
+        }
+        if (lotusRoundCameraPopup != null && lotusRoundCameraPopup.isShown()) {
+            return;
+        }
+        View anchor = audioVideoButtonContainer != null ? audioVideoButtonContainer : this;
+        ItemOptions options = parentFragment != null
+                ? ItemOptions.makeOptions(parentFragment, anchor)
+                : ItemOptions.makeOptions(sizeNotifierLayout != null ? sizeNotifierLayout : this, resourcesProvider, anchor);
+        lotusRoundCameraPopup = options
+                .add(R.drawable.msg_contact, LocaleController.getString(R.string.LotusRoundCameraFrontShort), () -> {
+                    lotusRoundCameraPopup = null;
+                    startLotusRoundVideoRecording(org.telegram.utils.recorder.round.RoundVideoSession.CameraFacing.FRONT);
+                })
+                .add(R.drawable.msg_gallery, LocaleController.getString(R.string.LotusRoundCameraRearShort), () -> {
+                    lotusRoundCameraPopup = null;
+                    startLotusRoundVideoRecording(org.telegram.utils.recorder.round.RoundVideoSession.CameraFacing.BACK);
+                })
+                .setGravity(Gravity.RIGHT)
+                .forceTop(true)
+                .setBlur(false, true)
+                .setMenuGlassRadius(dp(20))
+                .setDimAlpha(0)
+                .setDrawScrim(false)
+                .setOnDismiss(() -> lotusRoundCameraPopup = null);
+        lotusRoundCameraPopup.show();
+    }
+
+    private void startLotusRoundVideoRecording(org.telegram.utils.recorder.round.RoundVideoSession.CameraFacing forcedFacing) {
+        if (delegate == null || parentActivity == null || destroyed) {
+            return;
+        }
+        InstantCameraView2.pendingInitialFacing = forcedFacing;
+        calledRecordRunnable = true;
+        delegate.needStartRecordVideo(0, true, 0, 0, 0, 0, 0);
+        if (!recordingAudioVideo) {
+            recordingAudioVideo = true;
+            updateRecordInterface(RECORD_STATE_ENTER, true);
+            if (recordCircle != null) {
+                recordCircle.showWaves(false, false);
+            }
+            if (recordTimerView != null) {
+                recordTimerView.reset();
+            }
+            if (forcedFacing != null) {
+                sendButtonVisible = true;
+                startLockTransition();
+            }
+        }
+    }
 
     private AnimationNotificationsLocker notificationsLocker = new AnimationNotificationsLocker();
 
@@ -13314,6 +13364,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         } else {
             if (scheduledButton != null && scheduledButton.getTag() != null) {
                 layoutParams.rightMargin = dp(50);
+            } else if (sideButtons != null && attachButton != null && attachButton.getVisibility() == VISIBLE && attachButtonAlpha > 0.5f) {
+                layoutParams.rightMargin = dp(50);
             } else {
                 layoutParams.rightMargin = dp(2);
             }
@@ -14549,6 +14601,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                 doneButtonAnimation = null;
             }
             createDoneButton(false);
+            doneButton.animate().cancel();
+            doneButtonEnabled = true;
+            doneButton.setEnabled(true);
+            doneButton.setLoading(false, 0);
             doneButton.setOnClickListener(view -> doneEditingMessage());
 
             if (editingMessageObject.needResendWhenEdit() && paidMessagesPrice > 0) {
@@ -14696,6 +14752,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             sendButtonContainer.setVisibility(GONE);
             if (scheduledButton != null) {
                 scheduledButton.setVisibility(GONE);
+                scheduledButton.setTag(null);
             }
         } else {
             if (setTextFieldRunnable != null) {
@@ -14703,11 +14760,13 @@ public class ChatActivityEnterView extends FrameLayout implements
                 setTextFieldRunnable = null;
             }
             if (doneButton != null) {
+                doneButton.animate().cancel();
                 doneButton.setVisibility(View.GONE);
             }
             currentLimit = -1;
             delegate.onMessageEditEnd(false);
             sendButtonContainer.setVisibility(VISIBLE);
+            updateScheduleButton(false);
             cancelBotButton.setScaleX(0.1f);
             cancelBotButton.setScaleY(0.1f);
             cancelBotButton.setAlpha(0.0f);
@@ -15804,12 +15863,21 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         }
         boolean hasScheduled = delegate != null && !isInScheduleMode() && delegate.hasScheduledMessages();
-        boolean visible = hasScheduled && !scheduleButtonHidden && !recordingAudioVideo;
+        boolean visible = hasScheduled && !scheduleButtonHidden && !recordingAudioVideo && editingMessageObject == null;
         if (visible) {
             createScheduledButton();
         }
         if (scheduledButton != null) {
-            if (scheduledButton.getTag() != null && visible || scheduledButton.getTag() == null && !visible) {
+            boolean matchesVisibleState = visible
+                    && scheduledButton.getTag() != null
+                    && scheduledButton.getVisibility() == VISIBLE
+                    && scheduledButton.getAlpha() >= 0.99f
+                    && scheduledButton.getScaleX() >= 0.99f
+                    && scheduledButton.getScaleY() >= 0.99f;
+            boolean matchesHiddenState = !visible
+                    && scheduledButton.getTag() == null
+                    && scheduledButton.getVisibility() == GONE;
+            if (matchesVisibleState || matchesHiddenState) {
                 if (notifyButton != null) {
                     int newVisibility = !hasScheduled && notifyVisible && scheduledButton.getVisibility() != VISIBLE ? VISIBLE : GONE;
                     if (newVisibility != notifyButton.getVisibility()) {
@@ -15935,7 +16003,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (defPeer == null && delegate.getSendAsPeers() != null && !delegate.getSendAsPeers().peers.isEmpty()) {
             defPeer = delegate.getSendAsPeers().peers.get(0).peer;
         }
-        final boolean isVisible = !forceHide && defPeer != null
+        final boolean isVisible = !forceHide && !org.telegram.utils.settings.SharedSettings.hideSendAsButton.get() && defPeer != null
             && (delegate.getSendAsPeers() == null || delegate.getSendAsPeers().peers.size() > 1)
             && !isEditingMessage() && !isRecordingAudioVideo()
             && (runningAnimationAudio == null || !runningAnimationAudio.isRunning() || vtSendAsBack) // the trash animation plays where the avatar is
@@ -20423,8 +20491,12 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (getAlpha() <= 0f) { // for accessibility
                 return false;
             }
-            if (event.getAction() == MotionEvent.ACTION_DOWN && (event.getX() < getWidth() - width() || event.getY() < getHeight() - height())) {
-                return false;
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                int hitW = Math.max(width() + dp(12), dp(52));
+                int hitH = Math.max(height() + dp(12), getHeight());
+                if (event.getX() < getWidth() - hitW || event.getY() < getHeight() - hitH) {
+                    return false;
+                }
             }
             return super.onTouchEvent(event);
         }
@@ -20624,7 +20696,8 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private boolean isCaptionNearAttach() {
-        return messageEditText != null && (!TextUtils.isEmpty(messageEditText.getCaption()) || messageEditText.isNearRightCaption(dp(DEFAULT_HEIGHT))) || LocaleController.isRTL;
+        // LotusGram: keep attach paperclip inline next to send button instead of floating above it
+        return false;
     }
 
     public boolean isInTopViewVisibilityAnimating() {

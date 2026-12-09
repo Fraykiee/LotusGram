@@ -33,6 +33,7 @@ import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.ui.Components.lotus.LotusExpressiveEffects;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -84,6 +85,26 @@ public class VideoPlayerSeekBar {
     private float animateThumbProgress = 1f;
     private AnimatedFloat animateThumbLoopBackProgress;
     private float loopBackWasThumbX;
+    private long lastProgressAdvanceMs;
+    private float lastObservedProgress = -1f;
+    private float waveFactor;
+    private long lastWaveFrameNs;
+
+    private float updateWaveFactor() {
+        long now = SystemClock.elapsedRealtime();
+        boolean active = !pressed && transitionProgress < 0.3f && lastObservedProgress >= 0f && (now - lastProgressAdvanceMs) < 1200L;
+        long nowNs = System.nanoTime();
+        float dt = lastWaveFrameNs != 0L ? Math.min(0.05f, (nowNs - lastWaveFrameNs) / 1_000_000_000f) : 0.016f;
+        lastWaveFrameNs = nowNs;
+        float target = active ? 1f : 0f;
+        if (Math.abs(waveFactor - target) > 0.005f) {
+            float step = dt / 0.22f;
+            waveFactor = active ? Math.min(1f, waveFactor + step) : Math.max(0f, waveFactor - step);
+        } else {
+            waveFactor = target;
+        }
+        return waveFactor;
+    }
 
     public VideoPlayerSeekBar(View parent) {
         if (paint == null) {
@@ -161,6 +182,10 @@ public class VideoPlayerSeekBar {
     }
 
     public void setProgress(float progress, boolean animated) {
+        if (lastObservedProgress >= 0f && progress > lastObservedProgress + 1e-6f && Math.abs(progress - lastObservedProgress) < 0.1f) {
+            lastProgressAdvanceMs = SystemClock.elapsedRealtime();
+        }
+        lastObservedProgress = progress;
         if (Math.abs(this.progress - 1f) < 0.04f && Math.abs(progress) < 0.04f) {
             animateThumbLoopBackProgress.set(1, true);
             loopBackWasThumbX = thumbX;
@@ -340,7 +365,8 @@ public class VideoPlayerSeekBar {
     }
 
     public void draw(Canvas canvas, View view) {
-        rect.left = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f, 0, transitionProgress);
+        final float trackLeft = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f, 0, transitionProgress);
+        rect.left = trackLeft;
         rect.top = AndroidUtilities.lerp((height - lineHeight) / 2f, height - AndroidUtilities.dp(3) - smallLineHeight, transitionProgress);
         rect.bottom = AndroidUtilities.lerp((height + lineHeight) / 2f, height - AndroidUtilities.dp(3), transitionProgress);
 
@@ -369,10 +395,20 @@ public class VideoPlayerSeekBar {
             loopBack = 0;
         }
 
-        // background
-        rect.right = horizontalPadding + AndroidUtilities.lerp(width - thumbWidth / 2f, parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
-        setPaintColor(selected ? backgroundSelectedColor : backgroundColor, 1f - transitionProgress);
-        drawProgressBar(canvas, rect, paint);
+        final float fullRight = horizontalPadding + AndroidUtilities.lerp(width - thumbWidth / 2f, parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
+        final float progressRight = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + (pressed ? draggingThumbX : currentThumbX), (parentView.getWidth() - horizontalPadding * 2f) * getProgress(), transitionProgress);
+        final float wf = ((timestamps == null || timestamps.isEmpty()) ? updateWaveFactor() : 0f) * (1f - transitionProgress);
+        final float splitLeft = (wf > 0.01f && progressRight > trackLeft)
+                ? Math.min(fullRight, AndroidUtilities.lerp(trackLeft, progressRight + AndroidUtilities.dpf2(2.0f), wf))
+                : trackLeft;
+
+        // background (only past the wavy active segment so straight grey bar never shows behind the wave)
+        rect.left = splitLeft;
+        rect.right = fullRight;
+        if (rect.right > rect.left) {
+            setPaintColor(selected ? backgroundSelectedColor : backgroundColor, 1f - transitionProgress);
+            drawProgressBar(canvas, rect, paint);
+        }
 
         if (bufferedAnimationValue != 1f) {
             bufferedAnimationValue += 16 / 100f;
@@ -386,23 +422,36 @@ public class VideoPlayerSeekBar {
         // buffered
         if (animateResetBuffering) {
             if (animateFromBufferedProgress > 0) {
-                rect.right = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + animateFromBufferedProgress * (width - thumbWidth), parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
-                setPaintColor(selected ? backgroundSelectedColor : cacheColor, (1f - transitionProgress) * (1f - bufferedAnimationValue));
-                drawProgressBar(canvas, rect, paint);
+                float bufRight = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + animateFromBufferedProgress * (width - thumbWidth), parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
+                rect.left = splitLeft;
+                rect.right = bufRight;
+                if (rect.right > rect.left) {
+                    setPaintColor(selected ? backgroundSelectedColor : cacheColor, (1f - transitionProgress) * (1f - bufferedAnimationValue));
+                    drawProgressBar(canvas, rect, paint);
+                }
             }
             if (bufferedProgress > 0) {
-                rect.right = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + bufferedProgress * (width - thumbWidth), parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
-                setPaintColor(selected ? backgroundSelectedColor : cacheColor, 1f - transitionProgress);
-                drawProgressBar(canvas, rect, paint);
+                float bufRight = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + bufferedProgress * (width - thumbWidth), parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
+                rect.left = splitLeft;
+                rect.right = bufRight;
+                if (rect.right > rect.left) {
+                    setPaintColor(selected ? backgroundSelectedColor : cacheColor, 1f - transitionProgress);
+                    drawProgressBar(canvas, rect, paint);
+                }
             }
         } else {
             float currentBufferedProgress = animateFromBufferedProgress * (1f - bufferedAnimationValue) + bufferedProgress * bufferedAnimationValue;
             if (currentBufferedProgress > 0) {
-                rect.right = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + currentBufferedProgress * (width - thumbWidth), parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
-                setPaintColor(selected ? backgroundSelectedColor : cacheColor, 1f - transitionProgress);
-                drawProgressBar(canvas, rect, paint);
+                float bufRight = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + currentBufferedProgress * (width - thumbWidth), parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
+                rect.left = splitLeft;
+                rect.right = bufRight;
+                if (rect.right > rect.left) {
+                    setPaintColor(selected ? backgroundSelectedColor : cacheColor, 1f - transitionProgress);
+                    drawProgressBar(canvas, rect, paint);
+                }
             }
         }
+        rect.left = trackLeft;
 
         int newRad = AndroidUtilities.dp(pressed ? 8 : 6);
         if (currentRadius != newRad) {
@@ -431,7 +480,7 @@ public class VideoPlayerSeekBar {
 
         if (loopBack > 0) {
             float wasLeft = rect.left;
-            rect.right = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + (width - thumbWidth), parentView.getWidth() - horizontalPadding * 2f, transitionProgress);
+            rect.right = fullRight;
             rect.left = AndroidUtilities.lerp(wasLeft, rect.right, 1f - loopBack);
             if (transitionProgress > 0f && rect.width() > 0) {
                 // progress stroke
@@ -449,14 +498,28 @@ public class VideoPlayerSeekBar {
         }
 
         // progress
-        rect.right = horizontalPadding + AndroidUtilities.lerp(thumbWidth / 2f + (pressed ? draggingThumbX : currentThumbX), (parentView.getWidth() - horizontalPadding * 2f) * getProgress(), transitionProgress);
+        rect.left = trackLeft;
+        rect.right = progressRight;
         if (transitionProgress > 0f && rect.width() > 0) {
             // progress stroke
             strokePaint.setAlpha((int) (transitionProgress * 255 * 0.2f));
             drawProgressBar(canvas, rect, strokePaint);
         }
         setPaintColor(ColorUtils.blendARGB(progressColor, smallLineColor, transitionProgress), 1f);
-        drawProgressBar(canvas, rect, paint);
+        if (wf > 0.01f && rect.width() > AndroidUtilities.dp(6)) {
+            float waveEnd = Math.max(rect.left, rect.right - AndroidUtilities.dpf2(2.0f) * wf);
+            float phase = ((SystemClock.elapsedRealtime() % 2000L) / 2000f) * (float) (Math.PI * 2.0);
+            LotusExpressiveEffects.drawWavyLine(
+                    canvas, rect.left, waveEnd, rect.centerY(),
+                    Math.min(AndroidUtilities.dpf2(3.6f), Math.max(AndroidUtilities.dpf2(2.5f), rect.height())),
+                    AndroidUtilities.dpf2(2.0f) * wf, AndroidUtilities.dp(24), phase, paint
+            );
+            if (parentView != null) {
+                parentView.postInvalidateOnAnimation();
+            }
+        } else {
+            drawProgressBar(canvas, rect, paint);
+        }
 
         // circle
         setPaintColor(ColorUtils.blendARGB(circleColor, getProgress() == 0 ? Color.TRANSPARENT : smallLineColor, transitionProgress), 1f - transitionProgress);

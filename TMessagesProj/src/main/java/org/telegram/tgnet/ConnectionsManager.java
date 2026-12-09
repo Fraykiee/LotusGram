@@ -198,6 +198,20 @@ public class ConnectionsManager extends BaseController {
     private static int lastClassGuid = 1;
     
     private static final ConnectionsManager[] Instance = new ConnectionsManager[UserConfig.MAX_ACCOUNT_COUNT];
+
+    public static boolean hasInstance(int num) {
+        return num >= 0 && num < Instance.length && Instance[num] != null;
+    }
+
+    public static void syncPushConnectionsForBackgroundService() {
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            ConnectionsManager cm = Instance[a];
+            if (cm != null) {
+                cm.setPushConnectionEnabled(cm.isPushConnectionEnabled());
+            }
+        }
+    }
+
     public static ConnectionsManager getInstance(int num) {
         ConnectionsManager localInstance = Instance[num];
         if (localInstance == null) {
@@ -225,7 +239,6 @@ public class ConnectionsManager extends BaseController {
             config.mkdirs();
         }
         String configPath = config.toString();
-        boolean enablePushConnection = isPushConnectionEnabled();
         try {
             systemLangCode = LocaleController.getSystemLocaleStringIso639().toLowerCase();
             langCode = LocaleController.getLocaleStringIso639().toLowerCase();
@@ -258,6 +271,7 @@ public class ConnectionsManager extends BaseController {
             systemVersion = "SDK Unknown";
         }
         getUserConfig().loadConfig();
+        boolean enablePushConnection = isPushConnectionEnabled();
         String pushString = getRegId();
         String fingerprint = AndroidUtilities.getCertificateSHA256Fingerprint();
 
@@ -274,6 +288,15 @@ public class ConnectionsManager extends BaseController {
             userPremium = getUserConfig().getCurrentUser().premium;
         }
         init(SharedConfig.buildVersion(), TLRPC.LAYER, BuildVars.APP_ID, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, FileLog.getNetworkLogPath(), pushString, fingerprint, timezoneOffset, getUserConfig().getClientUserId(), userPremium, enablePushConnection);
+        if (SharedConfig.isProxyEnabled() && SharedConfig.currentProxy != null && SharedConfig.currentProxy.settings.isValid()) {
+            ProxySettings ps = SharedConfig.currentProxy.settings;
+            if (ps.getType() == ProxySettings.Type.WEB) {
+                int localPort = WebProxyTransport.start(ps.getAddress(), ps.getSecret());
+                native_setProxySettings(currentAccount, "127.0.0.1", localPort != 0 ? localPort : 9, "", "", ps.getSecret());
+            } else {
+                native_setProxySettings(currentAccount, ps.getAddress(), ps.getPort(), ps.getUser(), ps.getPassword(), ps.getSecret());
+            }
+        }
     }
 
     private String getRegId() {
@@ -292,9 +315,14 @@ public class ConnectionsManager extends BaseController {
     }
 
     public boolean isPushConnectionEnabled() {
+        if (!getUserConfig().isClientActivated()) {
+            return false;
+        }
         SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
         if (preferences.contains("pushConnection")) {
             return preferences.getBoolean("pushConnection", true);
+        } else if (org.telegram.utils.settings.SharedSettings.backgroundService.get()) {
+            return true;
         } else {
             return MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("backgroundConnection", false);
         }
@@ -655,6 +683,7 @@ public class ConnectionsManager extends BaseController {
 
     public void setUserId(long id) {
         native_setUserId(currentAccount, id);
+        setPushConnectionEnabled(isPushConnectionEnabled());
     }
 
     public void checkConnection() {
@@ -727,7 +756,9 @@ public class ConnectionsManager extends BaseController {
     public static void setLangCode(String langCode) {
         langCode = langCode.replace('_', '-').toLowerCase();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setLangCode(a, langCode);
+            if (hasInstance(a)) {
+                native_setLangCode(a, langCode);
+            }
         }
     }
 
@@ -744,14 +775,18 @@ public class ConnectionsManager extends BaseController {
             pushString = SharedConfig.pushStringStatus = "__" + tag + "_GENERATING_SINCE_" + getInstance(0).getCurrentTime() + "__";
         }
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setRegId(a, pushString);
+            if (hasInstance(a)) {
+                native_setRegId(a, pushString);
+            }
         }
     }
 
     public static void setSystemLangCode(String langCode) {
         langCode = langCode.replace('_', '-').toLowerCase();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            native_setSystemLangCode(a, langCode);
+            if (hasInstance(a)) {
+                native_setSystemLangCode(a, langCode);
+            }
         }
     }
 
@@ -1019,6 +1054,9 @@ public class ConnectionsManager extends BaseController {
         }
 
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (!hasInstance(a)) {
+                continue;
+            }
             if (enabled && settings != null && settings.isValid()) {
                 native_setProxySettings(a, address, port, username, password, secret);
             } else {

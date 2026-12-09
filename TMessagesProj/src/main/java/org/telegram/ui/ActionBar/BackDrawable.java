@@ -121,8 +121,39 @@ public class BackDrawable extends Drawable {
 
         paint.setColor(ColorUtils.blendARGB(color, rotatedColor, currentRotation));
 
+        String lotusPack = org.telegram.utils.lotus.LotusIconPackManager.isDefaultPackFast()
+                ? org.telegram.utils.lotus.LotusIconPackManager.PACK_DEFAULT
+                : org.telegram.utils.lotus.LotusIconPackManager.getInstance().getActivePackId();
+        boolean isSolar = org.telegram.utils.lotus.LotusIconPackManager.PACK_SOLAR.equals(lotusPack)
+                || org.telegram.utils.lotus.LotusIconPackManager.PACK_WINTER.equals(lotusPack);
+        boolean isMinimal = org.telegram.utils.lotus.LotusIconPackManager.PACK_MINIMAL.equals(lotusPack);
+        boolean isFilled = org.telegram.utils.lotus.LotusIconPackManager.PACK_FILLED.equals(lotusPack)
+                || org.telegram.utils.lotus.LotusIconPackManager.PACK_NEON.equals(lotusPack);
+
+        float origStroke = paint.getStrokeWidth();
+        android.graphics.Paint.Cap origCap = paint.getStrokeCap();
+        if (isSolar) {
+            paint.setStrokeWidth(AndroidUtilities.dpf2(2.25f));
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        } else if (isMinimal) {
+            paint.setStrokeWidth(AndroidUtilities.dpf2(1.45f));
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        } else if (isFilled) {
+            paint.setStrokeWidth(AndroidUtilities.dpf2(2.75f));
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        }
+
         canvas.save();
         canvas.translate(getIntrinsicWidth() / 2f, getIntrinsicHeight() / 2f);
+        if (isSolar && currentRotation == 0f && !alwaysClose) {
+            int prevColor = paint.getColor();
+            android.graphics.Paint.Style prevStyle = paint.getStyle();
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(ColorUtils.setAlphaComponent(prevColor, 36));
+            canvas.drawCircle(0, 0, AndroidUtilities.dp(11), paint);
+            paint.setStyle(prevStyle);
+            paint.setColor(prevColor);
+        }
         if (arrowRotation != 0) {
             canvas.rotate(arrowRotation);
         }
@@ -134,14 +165,22 @@ public class BackDrawable extends Drawable {
             canvas.rotate(135 + currentRotation * (reverseAngle ? -180 : 180));
             rotation = 1.0f;
         }
-        canvas.drawLine(AndroidUtilities.dp(AndroidUtilities.lerp(-6.75f, -8f, rotation)), 0, AndroidUtilities.dp(8) - (paint.getStrokeWidth() / 2f) * (1f - rotation), 0, paint);
-        float startYDiff = AndroidUtilities.dp(-0.25f);
-        float endYDiff = AndroidUtilities.dp(AndroidUtilities.lerp(7f, 8f, rotation)) - (paint.getStrokeWidth() / 4f) * (1f - rotation);
-        float startXDiff = AndroidUtilities.dp(AndroidUtilities.lerp(-7f - 0.25f, 0f, rotation));
-        float endXDiff = 0;
-        canvas.drawLine(startXDiff, -startYDiff, endXDiff, -endYDiff, paint);
-        canvas.drawLine(startXDiff, startYDiff, endXDiff, endYDiff, paint);
+        if (isSolar && rotation < 0.05f && !alwaysClose) {
+            // Clean Solar rounded chevron
+            canvas.drawLine(AndroidUtilities.dp(-3.5f), 0, AndroidUtilities.dp(3.5f), AndroidUtilities.dp(-6.5f), paint);
+            canvas.drawLine(AndroidUtilities.dp(-3.5f), 0, AndroidUtilities.dp(3.5f), AndroidUtilities.dp(6.5f), paint);
+        } else {
+            canvas.drawLine(AndroidUtilities.dp(AndroidUtilities.lerp(-6.75f, -8f, rotation)), 0, AndroidUtilities.dp(8) - (paint.getStrokeWidth() / 2f) * (1f - rotation), 0, paint);
+            float startYDiff = AndroidUtilities.dp(-0.25f);
+            float endYDiff = AndroidUtilities.dp(AndroidUtilities.lerp(7f, 8f, rotation)) - (paint.getStrokeWidth() / 4f) * (1f - rotation);
+            float startXDiff = AndroidUtilities.dp(AndroidUtilities.lerp(-7f - 0.25f, 0f, rotation));
+            float endXDiff = 0;
+            canvas.drawLine(startXDiff, -startYDiff, endXDiff, -endYDiff, paint);
+            canvas.drawLine(startXDiff, startYDiff, endXDiff, endYDiff, paint);
+        }
         canvas.restore();
+        paint.setStrokeWidth(origStroke);
+        paint.setStrokeCap(origCap);
     }
 
     @Override

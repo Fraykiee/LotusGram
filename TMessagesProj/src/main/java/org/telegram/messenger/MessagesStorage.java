@@ -61,6 +61,7 @@ import org.telegram.ui.Components.VideoPlayer;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.EditWidgetActivity;
 import org.telegram.ui.Stories.StoriesController;
+import org.telegram.utils.lotus.SpyController;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -5536,6 +5537,35 @@ public class MessagesStorage extends BaseController {
     }
 
     public void emptyMessagesMedia(long dialogId, ArrayList<Integer> mids) {
+        if (org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get()) {
+            storageQueue.postRunnable(() -> {
+                SQLiteCursor cursor = null;
+                try {
+                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT data, mid, date, uid FROM messages_v2 WHERE mid IN (%s) AND uid = %d", TextUtils.join(",", mids), dialogId));
+                    while (cursor.next()) {
+                        NativeByteBuffer data = cursor.byteBufferValue(0);
+                        if (data != null) {
+                            TLRPC.Message message = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                            message.readAttachPath(data, getUserConfig().clientUserId);
+                            data.reuse();
+                            message.id = cursor.intValue(1);
+                            message.date = cursor.intValue(2);
+                            message.dialog_id = cursor.longValue(3);
+                            if (message.media != null) {
+                                org.telegram.utils.lotus.LotusTtlMediaSaver.saveRawMessageMediaAsync(null, currentAccount, message, null, true, false);
+                            }
+                        }
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                } finally {
+                    if (cursor != null) {
+                        cursor.dispose();
+                    }
+                }
+            });
+            return;
+        }
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
             SQLitePreparedStatement state = null;
@@ -8832,8 +8862,6 @@ public class MessagesStorage extends BaseController {
         }
         return result;
     }
-
-
 
     public boolean hasInviteMeMessage(long chatId) {
         CountDownLatch countDownLatch = new CountDownLatch(1);
@@ -16262,6 +16290,416 @@ public class MessagesStorage extends BaseController {
 
     public void updateDialogsWithDeletedMessages(long dialogId, long channelId, ArrayList<Integer> messages, ArrayList<Long> additionalDialogsToUpdate) {
         executeInStorageQueue(() -> updateDialogsWithDeletedMessagesInternal(dialogId, channelId, messages, additionalDialogsToUpdate));
+    }
+
+    public void lotusSaveOldMessagesForEditSpy(long dialogId, ArrayList<MessageObject> editedMessages) {
+        if (editedMessages == null || editedMessages.isEmpty() || !SpyController.getInstance().isSaveEditHistory()) {
+            return;
+        }
+        storageQueue.postRunnable(() -> {
+            SQLiteCursor cursor = null;
+            try {
+                for (int i = 0; i < editedMessages.size(); i++) {
+                    MessageObject newObj = editedMessages.get(i);
+                    if (newObj == null || newObj.messageOwner == null) continue;
+                    int mid = newObj.getId();
+                    cursor = database.queryFinalized(String.format(Locale.US, "SELECT data FROM messages_v2 WHERE uid = %d AND mid = %d LIMIT 1", dialogId, mid));
+                    if (cursor.next()) {
+                        NativeByteBuffer data = cursor.byteBufferValue(0);
+                        if (data != null) {
+                            TLRPC.Message oldMsg = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                            data.reuse();
+                            if (oldMsg != null && !TextUtils.isEmpty(oldMsg.message)) {
+                                String newText = newObj.messageOwner.message != null ? newObj.messageOwner.message : "";
+                                if (!TextUtils.equals(oldMsg.message, newText)) {
+                                    SpyController.getInstance().recordEdit(currentAccount, dialogId, mid, oldMsg.message, newObj.messageOwner.edit_date);
+                                }
+                            }
+                        }
+                    }
+                    cursor.dispose();
+                    cursor = null;
+                }
+            } catch (Exception e) {
+                checkSQLException(e);
+            } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
+            }
+        });
+    }
+
+    public ArrayList<Integer> lotusInterceptDeletedMessagesForSpy(long key, ArrayList<Integer> messages) {
+        if (messages == null || messages.isEmpty() || !SpyController.getInstance().isSaveDeletedMessages()) {
+            return messages;
+        }
+        ArrayList<Integer> passThrough = new ArrayList<>();
+        HashMap<Long, ArrayList<Integer>> byDialog = new HashMap<>();
+        HashMap<Long, Integer> unreadDecrements = new HashMap<>();
+        ArrayList<MessageObject> archivedMessages = new ArrayList<>();
+        SQLiteCursor cursor = null;
+        try {
+            for (int i = 0; i < messages.size(); i++) {
+                int mid = messages.get(i);
+                long uid = key;
+                TLRPC.Message msgObj = null;
+                int readState = 1;
+                int out = 1;
+                boolean foundInDb = false;
+                String sql = key == 0
+                        ? String.format(Locale.US, "SELECT uid, read_state, out, data FROM messages_v2 WHERE mid = %d AND is_channel = 0 LIMIT 1", mid)
+                        : String.format(Locale.US, "SELECT uid, read_state, out, data FROM messages_v2 WHERE uid = %d AND mid = %d LIMIT 1", key, mid);
+                cursor = database.queryFinalized(sql);
+                if (cursor.next()) {
+                    foundInDb = true;
+                    uid = cursor.longValue(0);
+                    readState = cursor.intValue(1);
+                    out = cursor.intValue(2);
+                    NativeByteBuffer data = cursor.byteBufferValue(3);
+                    if (data != null) {
+                        msgObj = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                        if (msgObj != null) {
+                            msgObj.readAttachPath(data, getUserConfig().clientUserId);
+                            if (msgObj.dialog_id == 0 && uid != 0) {
+                                msgObj.dialog_id = uid;
+                            }
+                        }
+                        data.reuse();
+                    }
+                }
+                cursor.dispose();
+                cursor = null;
+
+                if (SpyController.getInstance().isRecentlySelfDeleted(currentAccount, uid, mid)) {
+                    if (key == 0) {
+                        SpyController.getInstance().clearTransientZeroKey(currentAccount, mid);
+                    }
+                    passThrough.add(mid);
+                } else if (uid != 0 && SpyController.getInstance().isDialogExcluded(uid)) {
+                    if (key == 0 && SpyController.getInstance().clearTransientZeroKey(currentAccount, mid)) {
+                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMessagesMarkedDeleted));
+                    }
+                    passThrough.add(mid);
+                } else {
+                    ArrayList<Integer> list = byDialog.get(uid);
+                    if (list == null) {
+                        list = new ArrayList<>();
+                        byDialog.put(uid, list);
+                    }
+                    list.add(mid);
+                    if (msgObj != null) {
+                        archivedMessages.add(new MessageObject(currentAccount, msgObj, false, false));
+                    }
+                    // If an unread incoming message was deleted on the server, mark it read locally
+                    // and decrement unread_count so the client never stays stuck with a phantom unread badge.
+                    if (foundInDb && uid != 0 && out == 0 && (readState == 0 || readState == 2)) {
+                        database.executeFast(String.format(Locale.US, "UPDATE messages_v2 SET read_state = 1 WHERE uid = %d AND mid = %d", uid, mid)).stepThis().dispose();
+                        Integer dec = unreadDecrements.get(uid);
+                        unreadDecrements.put(uid, (dec == null ? 0 : dec) + 1);
+                    }
+                }
+            }
+            if (!unreadDecrements.isEmpty()) {
+                LongSparseIntArray updatedCounts = new LongSparseIntArray();
+                for (Map.Entry<Long, Integer> decEntry : unreadDecrements.entrySet()) {
+                    long did = decEntry.getKey();
+                    int dec = decEntry.getValue();
+                    int curUnread = 0;
+                    cursor = database.queryFinalized("SELECT unread_count FROM dialogs WHERE did = " + did);
+                    if (cursor.next()) {
+                        curUnread = cursor.intValue(0);
+                    }
+                    cursor.dispose();
+                    cursor = null;
+                    int nextUnread = Math.max(0, curUnread - dec);
+                    if (nextUnread != curUnread) {
+                        database.executeFast(String.format(Locale.US, "UPDATE dialogs SET unread_count = %d WHERE did = %d", nextUnread, did)).stepThis().dispose();
+                        updatedCounts.put(did, nextUnread);
+                    }
+                }
+                if (updatedCounts.size() > 0) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        MessagesController mc = getMessagesController();
+                        for (int a = 0; a < updatedCounts.size(); a++) {
+                            long did = updatedCounts.keyAt(a);
+                            int nextUnread = updatedCounts.valueAt(a);
+                            TLRPC.Dialog dialog = mc.dialogs_dict.get(did);
+                            if (dialog != null && dialog.unread_count != nextUnread) {
+                                dialog.unread_count = nextUnread;
+                            }
+                        }
+                        getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE);
+                        getNotificationsController().processDialogsUpdateRead(updatedCounts);
+                    });
+                }
+            }
+            for (Map.Entry<Long, ArrayList<Integer>> entry : byDialog.entrySet()) {
+                long resolvedUid = entry.getKey();
+                ArrayList<Integer> resolvedIds = entry.getValue();
+                SpyController.getInstance().markMessagesDeleted(currentAccount, resolvedUid, resolvedIds);
+                if (key == 0 && resolvedUid != 0) {
+                    for (int i = 0; i < resolvedIds.size(); i++) {
+                        SpyController.getInstance().clearTransientZeroKey(currentAccount, resolvedIds.get(i));
+                    }
+                }
+            }
+            if (!byDialog.isEmpty()) {
+                AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMessagesMarkedDeleted));
+            }
+            if (!archivedMessages.isEmpty()) {
+                SpyController.getInstance().recordDeletedArchiveMessages(
+                        currentAccount, archivedMessages, SpyController.getInstance().isSaveAttachments());
+            }
+        } catch (Exception e) {
+            checkSQLException(e);
+        } finally {
+            if (cursor != null) {
+                cursor.dispose();
+            }
+        }
+        return passThrough;
+    }
+
+    public ArrayList<Object[]> lotusLoadMessagesForSpyArchive(List<long[]> entries) {
+        ArrayList<Object[]> result = new ArrayList<>();
+        if (entries == null || entries.isEmpty() || database == null) {
+            return result;
+        }
+        SQLiteCursor cursor = null;
+        try {
+            for (int i = 0; i < entries.size(); i++) {
+                long[] item = entries.get(i);
+                if (item == null || item.length < 3) continue;
+                long uid = item[0];
+                int mid = (int) item[1];
+                int deletedAt = (int) item[2];
+                String sql = uid == 0
+                        ? String.format(Locale.US, "SELECT uid, data FROM messages_v2 WHERE mid = %d LIMIT 1", mid)
+                        : String.format(Locale.US, "SELECT uid, data FROM messages_v2 WHERE uid = %d AND mid = %d LIMIT 1", uid, mid);
+                cursor = database.queryFinalized(sql);
+                if (cursor.next()) {
+                    long realUid = cursor.longValue(0);
+                    NativeByteBuffer data = cursor.byteBufferValue(1);
+                    if (data != null) {
+                        TLRPC.Message msgObj = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+                        if (msgObj != null) {
+                            msgObj.readAttachPath(data, getUserConfig().clientUserId);
+                            if (msgObj.dialog_id == 0 && realUid != 0) {
+                                msgObj.dialog_id = realUid;
+                            }
+                            result.add(new Object[]{realUid, deletedAt, new MessageObject(currentAccount, msgObj, false, false)});
+                        }
+                        data.reuse();
+                    }
+                }
+                cursor.dispose();
+                cursor = null;
+            }
+        } catch (Exception e) {
+            checkSQLException(e);
+        } finally {
+            if (cursor != null) {
+                cursor.dispose();
+            }
+        }
+        return result;
+    }
+
+    private static final class LotusPurgeDialogEntry {
+        final long dialogId;
+        final long channelId;
+        final ArrayList<Integer> msgIds;
+        final ArrayList<Long> affectedDialogs;
+
+        LotusPurgeDialogEntry(long dialogId, long channelId, ArrayList<Integer> msgIds, ArrayList<Long> affectedDialogs) {
+            this.dialogId = dialogId;
+            this.channelId = channelId;
+            this.msgIds = msgIds;
+            this.affectedDialogs = affectedDialogs;
+        }
+    }
+
+    /**
+     * Authoritatively purges previously intercepted Spy deleted messages from cache4.db,
+     * live open chats, DialogsActivity previews, and notifications in strict phase order:
+     * Phase 1 (storageQueue): resolve legacy dialogId=0 (with is_channel=0) and authoritative
+     *   is_channel flags, then delete messages in safe chunks from messages_v2/topics/media/pins.
+     * Phase 2 (UI thread): mark dialogMessage/dialogMessagesByIds deleted, clear notifications,
+     *   and post NotificationCenter.messagesDeleted to remove bubbles from open ChatActivities.
+     * Phase 3 (storageQueue): update dialogs.last_mid and trigger processDialogsUpdate so
+     *   DialogsActivity sees oldMsgsDeleted==true and updates previews with zero race condition.
+     */
+    public void lotusPurgeDeletedMessages(Map<Long, ArrayList<Integer>> rawByDialog, Runnable onComplete) {
+        if (rawByDialog == null || rawByDialog.isEmpty()) {
+            if (onComplete != null) {
+                AndroidUtilities.runOnUIThread(onComplete);
+            }
+            return;
+        }
+        storageQueue.postRunnable(() -> {
+            HashMap<Long, HashSet<Integer>> resolvedByDialog = new HashMap<>();
+            HashMap<Long, Boolean> dialogIsChannel = new HashMap<>();
+            HashSet<Integer> unresolvedZeroIds = new HashSet<>();
+            SQLiteCursor cursor = null;
+            try {
+                for (Map.Entry<Long, ArrayList<Integer>> entry : rawByDialog.entrySet()) {
+                    long rawDid = entry.getKey();
+                    ArrayList<Integer> rawIds = entry.getValue();
+                    if (rawIds == null || rawIds.isEmpty()) continue;
+
+                    final int chunkSize = 200;
+                    for (int start = 0; start < rawIds.size(); start += chunkSize) {
+                        int end = Math.min(rawIds.size(), start + chunkSize);
+                        List<Integer> chunk = rawIds.subList(start, end);
+                        String idsStr = TextUtils.join(",", chunk);
+
+                        if (rawDid == 0L) {
+                            HashSet<Integer> foundInChunk = new HashSet<>();
+                            cursor = database.queryFinalized(String.format(Locale.US,
+                                    "SELECT uid, mid, is_channel FROM messages_v2 WHERE mid IN(%s) AND is_channel = 0", idsStr));
+                            while (cursor.next()) {
+                                long realUid = cursor.longValue(0);
+                                int mid = cursor.intValue(1);
+                                boolean isCh = cursor.intValue(2) != 0;
+                                foundInChunk.add(mid);
+                                HashSet<Integer> set = resolvedByDialog.get(realUid);
+                                if (set == null) {
+                                    set = new HashSet<>();
+                                    resolvedByDialog.put(realUid, set);
+                                }
+                                set.add(mid);
+                                if (isCh) {
+                                    dialogIsChannel.put(realUid, true);
+                                }
+                            }
+                            cursor.dispose();
+                            cursor = null;
+                            for (int k = 0; k < chunk.size(); k++) {
+                                Integer mid = chunk.get(k);
+                                if (!foundInChunk.contains(mid)) {
+                                    unresolvedZeroIds.add(mid);
+                                }
+                            }
+                        } else {
+                            HashSet<Integer> set = resolvedByDialog.get(rawDid);
+                            if (set == null) {
+                                set = new HashSet<>();
+                                resolvedByDialog.put(rawDid, set);
+                            }
+                            set.addAll(chunk);
+                            if (DialogObject.isChatDialog(rawDid) && !dialogIsChannel.containsKey(rawDid)) {
+                                cursor = database.queryFinalized(String.format(Locale.US,
+                                        "SELECT is_channel FROM messages_v2 WHERE uid = %d AND mid IN(%s) LIMIT 1", rawDid, idsStr));
+                                if (cursor.next()) {
+                                    dialogIsChannel.put(rawDid, cursor.intValue(0) != 0);
+                                }
+                                cursor.dispose();
+                                cursor = null;
+                            }
+                        }
+                    }
+                }
+
+                ArrayList<LotusPurgeDialogEntry> entries = new ArrayList<>();
+                for (Map.Entry<Long, HashSet<Integer>> entry : resolvedByDialog.entrySet()) {
+                    long realDialogId = entry.getKey();
+                    HashSet<Integer> idSet = entry.getValue();
+                    if (realDialogId == 0L || idSet == null || idSet.isEmpty()) continue;
+
+                    boolean isCh = Boolean.TRUE.equals(dialogIsChannel.get(realDialogId));
+                    if (!isCh && DialogObject.isChatDialog(realDialogId)) {
+                        TLRPC.Chat chat = getMessagesController().getChat(-realDialogId);
+                        if (chat == null) {
+                            chat = getChatSync(-realDialogId);
+                        }
+                        if (chat != null && ChatObject.isChannel(chat)) {
+                            isCh = true;
+                        }
+                    }
+                    long channelId = isCh ? -realDialogId : 0L;
+
+                    ArrayList<Integer> allIds = new ArrayList<>(idSet);
+                    ArrayList<Long> allAffected = new ArrayList<>();
+                    final int chunkSize = 200;
+                    for (int start = 0; start < allIds.size(); start += chunkSize) {
+                        int end = Math.min(allIds.size(), start + chunkSize);
+                        ArrayList<Integer> chunk = new ArrayList<>(allIds.subList(start, end));
+                        ArrayList<Long> affected = markMessagesAsDeletedInternal(realDialogId, chunk, true, 0, 0);
+                        if (affected != null) {
+                            for (int k = 0; k < affected.size(); k++) {
+                                Long d = affected.get(k);
+                                if (!allAffected.contains(d)) {
+                                    allAffected.add(d);
+                                }
+                            }
+                        }
+                    }
+                    entries.add(new LotusPurgeDialogEntry(realDialogId, channelId, allIds, allAffected));
+                }
+
+                final ArrayList<Integer> extraZeroIds = unresolvedZeroIds.isEmpty() ? null : new ArrayList<>(unresolvedZeroIds);
+                AndroidUtilities.runOnUIThread(() -> {
+                    MessagesController mc = getMessagesController();
+                    if (mc != null) {
+                        for (int i = 0; i < entries.size(); i++) {
+                            LotusPurgeDialogEntry e = entries.get(i);
+                            try {
+                                mc.markLotusPurgedMessagesDeleted(e.dialogId, e.channelId, e.msgIds);
+                            } catch (Throwable t) {
+                                FileLog.e(t);
+                            }
+                        }
+                        if (extraZeroIds != null && !extraZeroIds.isEmpty()) {
+                            try {
+                                mc.markLotusPurgedMessagesDeleted(0L, 0L, extraZeroIds);
+                            } catch (Throwable t) {
+                                FileLog.e(t);
+                            }
+                        }
+                    }
+
+                    if (entries.isEmpty()) {
+                        if (onComplete != null) {
+                            onComplete.run();
+                        }
+                        return;
+                    }
+
+                    storageQueue.postRunnable(() -> {
+                        try {
+                            for (int i = 0; i < entries.size(); i++) {
+                                LotusPurgeDialogEntry e = entries.get(i);
+                                final int chunkSize = 500;
+                                if (e.msgIds.size() <= chunkSize) {
+                                    updateDialogsWithDeletedMessagesInternal(e.dialogId, e.channelId, e.msgIds, e.affectedDialogs);
+                                } else {
+                                    for (int start = 0; start < e.msgIds.size(); start += chunkSize) {
+                                        int end = Math.min(e.msgIds.size(), start + chunkSize);
+                                        ArrayList<Integer> chunk = new ArrayList<>(e.msgIds.subList(start, end));
+                                        updateDialogsWithDeletedMessagesInternal(e.dialogId, e.channelId, chunk, start == 0 ? e.affectedDialogs : null);
+                                    }
+                                }
+                            }
+                        } catch (Exception ex) {
+                            checkSQLException(ex);
+                        }
+                        if (onComplete != null) {
+                            AndroidUtilities.runOnUIThread(onComplete);
+                        }
+                    });
+                });
+            } catch (Exception e) {
+                checkSQLException(e);
+                if (onComplete != null) {
+                    AndroidUtilities.runOnUIThread(onComplete);
+                }
+            } finally {
+                if (cursor != null) {
+                    cursor.dispose();
+                }
+            }
+        });
     }
 
     public ArrayList<Long> markMessagesAsDeleted(long dialogId, ArrayList<Integer> messages, boolean useQueue, boolean deleteFiles, int mode, int topicId) {

@@ -1851,6 +1851,8 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         float[] real = new float[BUFFER_SIZE];
         ByteBuffer byteBuffer;
         int position = 0;
+        int pcmChannelCount = 2;
+        int pcmEncoding = C.ENCODING_PCM_16BIT;
 
         public VisualizerBufferSink() {
             byteBuffer = ByteBuffer.allocateDirect(MAX_BUFFER_SIZE);
@@ -1859,7 +1861,8 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
         @Override
         public void flush(int sampleRateHz, int channelCount, int encoding) {
-
+            this.pcmChannelCount = channelCount;
+            this.pcmEncoding = encoding;
         }
 
 
@@ -1867,6 +1870,9 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
         @Override
         public void handleBuffer(ByteBuffer buffer) {
+            if (org.telegram.utils.lotus.LotusBeatEngine.isInterested()) {
+                org.telegram.utils.lotus.LotusBeatEngine.onAudioBuffer(buffer, mixedPlayWhenReady, pcmChannelCount, pcmEncoding);
+            }
             if (audioVisualizerDelegate == null) {
                 return;
             }

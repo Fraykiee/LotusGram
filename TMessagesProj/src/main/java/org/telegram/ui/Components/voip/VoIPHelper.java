@@ -103,23 +103,39 @@ public class VoIPHelper {
 			return;
 		}
 
-		if (Build.VERSION.SDK_INT >= 23) {
-			int code;
-			ArrayList<String> permissions = new ArrayList<>();
-			if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-				permissions.add(Manifest.permission.RECORD_AUDIO);
-			}
-			if (videoCall && activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-				permissions.add(Manifest.permission.CAMERA);
-			}
-			if (permissions.isEmpty()) {
-				initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
+		Runnable launch = () -> {
+			if (Build.VERSION.SDK_INT >= 23) {
+				ArrayList<String> permissions = new ArrayList<>();
+				if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+					permissions.add(Manifest.permission.RECORD_AUDIO);
+				}
+				if (videoCall && activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+					permissions.add(Manifest.permission.CAMERA);
+				}
+				if (permissions.isEmpty()) {
+					initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
+				} else {
+					activity.requestPermissions(permissions.toArray(new String[0]), videoCall ? 102 : 101);
+				}
 			} else {
-				activity.requestPermissions(permissions.toArray(new String[0]), videoCall ? 102 : 101);
+				initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
 			}
-		} else {
-			initiateCall(user, null, null, videoCall, canVideoCall, false, null, activity, null, accountInstance);
+		};
+
+		if (org.telegram.utils.settings.SharedSettings.confirmCalls.get() && user != null) {
+			AlertDialog.Builder confirmBuilder = new AlertDialog.Builder(activity)
+					.setTitle(LocaleController.getString(R.string.LotusConfirmCalls))
+					.setMessage(LocaleController.formatString(R.string.LotusConfirmCallPrompt, ContactsController.formatName(user.first_name, user.last_name)))
+					.setPositiveButton(LocaleController.getString(R.string.Call), (d, w) -> launch.run())
+					.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+			try {
+				confirmBuilder.show();
+			} catch (Exception e) {
+				FileLog.e(e);
+			}
+			return;
 		}
+		launch.run();
 	}
 
 	public static void startCall(TLRPC.Chat chat, TLRPC.InputPeer peer, String hash, boolean createCall, Activity activity, BaseFragment fragment, AccountInstance accountInstance) {

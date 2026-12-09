@@ -117,6 +117,8 @@ public class NotificationsController extends BaseController implements Notificat
     private final LongSparseArray<Integer> pushDialogs = new LongSparseArray<>();
     private final LongSparseArray<Integer> wearNotificationsIds = new LongSparseArray<>();
     private final LongSparseArray<Integer> lastWearNotifiedMessageId = new LongSparseArray<>();
+    private final LongSparseArray<Long> lastPostedDialogSignatures = new LongSparseArray<>();
+    private static final android.util.LruCache<String, Bitmap> roundAvatarCache = new android.util.LruCache<>(24);
     private final LongSparseArray<Integer> pushDialogsOverrideMention = new LongSparseArray<>();
     private final HashSet<String> pendingVoiceLoads = new HashSet<>();
     public final ArrayList<MessageObject> popupMessages = new ArrayList<>();
@@ -234,19 +236,16 @@ public class NotificationsController extends BaseController implements Notificat
         }
 
         notificationDelayRunnable = () -> {
-            if (BuildVars.LOGS_ENABLED) {
-                FileLog.d("delay reached");
-            }
-            if (!delayedPushMessages.isEmpty()) {
-                showOrUpdateNotification(true);
-                delayedPushMessages.clear();
-            }
             try {
-                if (notificationDelayWakelock.isHeld()) {
-                    notificationDelayWakelock.release();
+                if (BuildVars.LOGS_ENABLED) {
+                    FileLog.d("delay reached");
                 }
-            } catch (Exception e) {
-                FileLog.e(e);
+                if (!delayedPushMessages.isEmpty()) {
+                    showOrUpdateNotification(true);
+                    delayedPushMessages.clear();
+                }
+            } finally {
+                releaseNotificationDelayWakelock();
             }
         };
 
@@ -451,6 +450,7 @@ public class NotificationsController extends BaseController implements Notificat
             pushDialogs.clear();
             wearNotificationsIds.clear();
             lastWearNotifiedMessageId.clear();
+            lastPostedDialogSignatures.clear();
             openedInBubbleDialogs.clear();
             delayedPushMessages.clear();
             notifyCheck = false;
@@ -1791,7 +1791,7 @@ public class NotificationsController extends BaseController implements Notificat
 
     private int getTotalAllUnreadCount() {
         int count = 0;
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+        for (int a : UserConfig.getKnownActiveSlots()) {
             if (!UserConfig.getInstance(a).isClientActivated()) {
                 continue;
             }
@@ -3351,6 +3351,7 @@ public class NotificationsController extends BaseController implements Notificat
         notificationsQueue.postRunnable(() -> {
             notificationManager.cancel(notificationId);
             lastWearNotifiedMessageId.clear();
+            lastPostedDialogSignatures.clear();
             for (int a = 0; a < wearNotificationsIds.size(); a++) {
                 notificationManager.cancel(wearNotificationsIds.valueAt(a));
             }
@@ -3365,6 +3366,7 @@ public class NotificationsController extends BaseController implements Notificat
             pushMessages.clear();
             pushMessagesDict.clear();
             lastWearNotifiedMessageId.clear();
+            lastPostedDialogSignatures.clear();
             for (int a = 0; a < wearNotificationsIds.size(); a++) {
                 long did = wearNotificationsIds.keyAt(a);
                 if (openedInBubbleDialogs.contains(did)) {
@@ -3454,17 +3456,34 @@ public class NotificationsController extends BaseController implements Notificat
         }
     }
 
+    private void releaseNotificationDelayWakelock() {
+        try {
+            if (notificationDelayWakelock != null && notificationDelayWakelock.isHeld()) {
+                notificationDelayWakelock.release();
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
     private void scheduleNotificationDelay(boolean onlineReason) {
         try {
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d("delay notification start, onlineReason = " + onlineReason);
             }
-            notificationDelayWakelock.acquire(10000);
+            long notifDelay = org.telegram.utils.settings.SharedSettings.disableNotificationDelay.get() ? 150L : (onlineReason ? 3 * 1000L : 1000L);
+            if (!ApplicationLoader.isScreenOn && notificationDelayWakelock != null) {
+                notificationDelayWakelock.acquire(Math.min(10000L, notifDelay + 2500L));
+            }
             notificationsQueue.cancelRunnable(notificationDelayRunnable);
-            notificationsQueue.postRunnable(notificationDelayRunnable, (onlineReason ? 3 * 1000 : 1000));
+            notificationsQueue.postRunnable(notificationDelayRunnable, notifDelay);
         } catch (Exception e) {
             FileLog.e(e);
-            showOrUpdateNotification(notifyCheck);
+            try {
+                showOrUpdateNotification(notifyCheck);
+            } finally {
+                releaseNotificationDelayWakelock();
+            }
         }
     }
 
@@ -3472,6 +3491,7 @@ public class NotificationsController extends BaseController implements Notificat
         notificationsQueue.postRunnable(() -> {
             int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
             if (hour >= 11 && hour <= 22) {
+                lastPostedDialogSignatures.clear();
                 notificationManager.cancel(notificationId);
                 showOrUpdateNotification(true);
             } else {
@@ -4670,7 +4690,7 @@ public class NotificationsController extends BaseController implements Notificat
                     .setGroupSummary(true)
                     .setShowWhen(true)
                     .setWhen(((long) lastMessageObject.messageOwner.date) * 1000)
-                    .setColor(0xff11acfa);
+                    .setColor(Theme.getColor(Theme.key_featuredStickers_addButton));
 
             long[] vibrationPattern = null;
             Uri sound = null;
@@ -4997,9 +5017,11 @@ public class NotificationsController extends BaseController implements Notificat
         FileLog.d("showExtraNotifications: passcode="+passcode+" waitingForPasscode=" + waitingForPasscode + " selfUserId=" + selfUserId + " useSummaryNotification=" + useSummaryNotification);
 
         int maxCount = 7;
+        int displayedCount = 0;
+        String channelIdForSig = Build.VERSION.SDK_INT >= 26 ? mainNotification.getChannelId() : null;
         LongSparseArray<Person> personCache = new LongSparseArray<>();
         for (int b = 0, size = sortedDialogs.size(); b < size; b++) {
-            if (holders.size() >= maxCount) {
+            if (displayedCount >= maxCount) {
                 FileLog.d("showExtraNotifications: break from holders, count over " + maxCount);
                 break;
             }
@@ -5030,6 +5052,7 @@ public class NotificationsController extends BaseController implements Notificat
             }
 
             Integer internalId = oldIdsWear.get(dialogKey.dialogId);
+            boolean wasAlreadyPosted = !dialogKey.story && internalId != null;
             if (dialogKey.story) {
                 internalId = Integer.MAX_VALUE - 1;
             } else if (internalId == null) {
@@ -5042,6 +5065,25 @@ public class NotificationsController extends BaseController implements Notificat
             for (int i = 0; i < messageObjects.size(); i++) {
                 if (maxDate < messageObjects.get(i).messageOwner.date) {
                     maxDate = messageObjects.get(i).messageOwner.date;
+                }
+            }
+
+            long dialogSignature = 0L;
+            if (!dialogKey.story) {
+                Integer unreadForSig = pushDialogs.get(dialogId);
+                dialogSignature = computeDialogNotificationSignature(
+                        internalId, topicId, maxId, maxDate,
+                        unreadForSig != null ? unreadForSig : 0,
+                        useSummaryNotification, isSilent, waitingForPasscode,
+                        channelIdForSig, messageObjects
+                );
+                if (wasAlreadyPosted && dialogId != lastDialogId) {
+                    Long prevSig = lastPostedDialogSignatures.get(dialogId);
+                    if (prevSig != null && prevSig == dialogSignature) {
+                        wearNotificationsIds.put(dialogId, internalId);
+                        displayedCount++;
+                        continue;
+                    }
                 }
             }
             TLRPC.Chat chat = null;
@@ -5669,7 +5711,7 @@ public class NotificationsController extends BaseController implements Notificat
                     .setContentText(text.toString())
                     .setAutoCancel(true)
                     .setNumber(dialogKey.story ? storyPushMessages.size() : messageObjects.size())
-                    .setColor(0xff11acfa)
+                    .setColor(Theme.getColor(Theme.key_featuredStickers_addButton))
                     .setGroupSummary(false)
                     .setWhen(date)
                     .setShowWhen(true)
@@ -5778,6 +5820,12 @@ public class NotificationsController extends BaseController implements Notificat
             FileLog.d("showExtraNotifications: holders.add " + dialogId);
             holders.add(new NotificationHolder(internalId, dialogId, dialogKey.story, topicId, name, user, chat, builder));
             wearNotificationsIds.put(dialogId, internalId);
+            if (!dialogKey.story) {
+                lastPostedDialogSignatures.put(dialogId, dialogSignature);
+            } else {
+                lastPostedDialogSignatures.remove(dialogId);
+            }
+            displayedCount++;
         }
 
         if (useSummaryNotification) {
@@ -5809,6 +5857,7 @@ public class NotificationsController extends BaseController implements Notificat
                 FileLog.d("cancel notification id " + id);
             }
             notificationManager.cancel(id);
+            lastPostedDialogSignatures.remove(did);
         }
 
         ArrayList<String> ids = new ArrayList<>(holders.size());
@@ -5896,6 +5945,53 @@ public class NotificationsController extends BaseController implements Notificat
         return new Pair<>(storiesCount, hidden);
     }
 
+    private static long computeDialogNotificationSignature(
+            int internalId,
+            long topicId,
+            int maxId,
+            int maxDate,
+            int unreadCount,
+            boolean useSummaryNotification,
+            boolean isSilent,
+            boolean waitingForPasscode,
+            String channelId,
+            ArrayList<MessageObject> messageObjects
+    ) {
+        long h = 1469598103934665603L;
+        h = (h ^ internalId) * 1099511628211L;
+        h = (h ^ topicId) * 1099511628211L;
+        h = (h ^ maxId) * 1099511628211L;
+        h = (h ^ maxDate) * 1099511628211L;
+        h = (h ^ unreadCount) * 1099511628211L;
+        h = (h ^ (useSummaryNotification ? 1L : 0L)) * 1099511628211L;
+        h = (h ^ (isSilent ? 1L : 0L)) * 1099511628211L;
+        h = (h ^ (waitingForPasscode ? 1L : 0L)) * 1099511628211L;
+        if (channelId != null) {
+            h = (h ^ channelId.hashCode()) * 1099511628211L;
+        }
+        int count = messageObjects != null ? messageObjects.size() : 0;
+        h = (h ^ count) * 1099511628211L;
+        for (int i = 0; i < count; i++) {
+            MessageObject mo = messageObjects.get(i);
+            if (mo == null) {
+                continue;
+            }
+            h = (h ^ mo.getId()) * 1099511628211L;
+            h = (h ^ (mo.isReactionPush ? 1L : 0L)) * 1099511628211L;
+            if (mo.messageOwner != null) {
+                h = (h ^ mo.messageOwner.date) * 1099511628211L;
+                h = (h ^ mo.messageOwner.edit_date) * 1099511628211L;
+                if (mo.messageOwner.message != null) {
+                    h = (h ^ mo.messageOwner.message.hashCode()) * 1099511628211L;
+                }
+                if (mo.messageOwner.media != null) {
+                    h = (h ^ mo.messageOwner.media.getClass().getName().hashCode()) * 1099511628211L;
+                }
+            }
+        }
+        return h;
+    }
+
     public static Person.Builder loadRoundAvatar(long dialogId, File avatar, Person.Builder personBuilder) {
         if (dialogId == UserObject.OAUTH) {
             personBuilder.setIcon(IconCompat.createWithResource(ApplicationLoader.applicationContext, R.drawable.ic_launcher_dr));
@@ -5903,23 +5999,36 @@ public class NotificationsController extends BaseController implements Notificat
         }
         if (avatar != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                Bitmap bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(avatar), (decoder, info, src) -> {
-                    decoder.setPostProcessor((canvas) -> {
-                        Path path = new Path();
-                        path.setFillType(Path.FillType.INVERSE_EVEN_ODD);
-                        int width = canvas.getWidth();
-                        int height = canvas.getHeight();
-                        path.addRoundRect(0, 0, width, height, width / 2, width / 2, Path.Direction.CW);
-                        Paint paint = new Paint();
-                        paint.setAntiAlias(true);
-                        paint.setColor(Color.TRANSPARENT);
-                        paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
-                        canvas.drawPath(path, paint);
-                        return PixelFormat.TRANSLUCENT;
+                final int targetSize = Math.min(128, Math.max(64, AndroidUtilities.dp(48)));
+                final String cacheKey = avatar.getAbsolutePath() + ":" + avatar.lastModified() + ":" + targetSize;
+                Bitmap bitmap = roundAvatarCache.get(cacheKey);
+                if (bitmap == null || bitmap.isRecycled()) {
+                    bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(avatar), (decoder, info, src) -> {
+                        if (info.getSize().getWidth() > targetSize || info.getSize().getHeight() > targetSize) {
+                            decoder.setTargetSize(targetSize, targetSize);
+                        }
+                        decoder.setPostProcessor((canvas) -> {
+                            Path path = new Path();
+                            path.setFillType(Path.FillType.INVERSE_EVEN_ODD);
+                            int width = canvas.getWidth();
+                            int height = canvas.getHeight();
+                            path.addRoundRect(0, 0, width, height, width / 2f, width / 2f, Path.Direction.CW);
+                            Paint paint = new Paint();
+                            paint.setAntiAlias(true);
+                            paint.setColor(Color.TRANSPARENT);
+                            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
+                            canvas.drawPath(path, paint);
+                            return PixelFormat.TRANSLUCENT;
+                        });
                     });
-                });
-                IconCompat icon = IconCompat.createWithBitmap(bitmap);
-                personBuilder.setIcon(icon);
+                    if (bitmap != null) {
+                        roundAvatarCache.put(cacheKey, bitmap);
+                    }
+                }
+                if (bitmap != null) {
+                    IconCompat icon = IconCompat.createWithBitmap(bitmap);
+                    personBuilder.setIcon(icon);
+                }
             } catch (Throwable ignore) {
 
             }

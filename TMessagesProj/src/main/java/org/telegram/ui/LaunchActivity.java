@@ -141,6 +141,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
+import org.telegram.utils.lotus.GhostController;
 import org.telegram.utils.pip.PipCoordinator;
 import org.telegram.messenger.utils.FrameMetricsOverlayView;
 import org.telegram.messenger.utils.LeakDetector;
@@ -400,6 +401,22 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     private FrameMetricsOverlayView frameMetricsOverlayView;
     // private RefreshRateController refreshRateController;
 
+    private android.content.res.Resources lotusWrappedResources;
+    private android.content.res.Resources lotusLastBaseResources;
+
+    @Override
+    public android.content.res.Resources getResources() {
+        android.content.res.Resources base = super.getResources();
+        if (base == null || org.telegram.utils.lotus.LotusIconPackManager.isDefaultPackFast()) {
+            return base;
+        }
+        if (lotusWrappedResources == null || lotusLastBaseResources != base) {
+            lotusLastBaseResources = base;
+            lotusWrappedResources = org.telegram.utils.lotus.LotusIconPackManager.getInstance().wrapResources(base);
+        }
+        return lotusWrappedResources;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         isActive = true;
@@ -418,6 +435,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         ApplicationLoader.postInitApplication();
         AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
         currentAccount = UserConfig.selectedAccount;
+        if (getIntent() != null && "lotus_enter_ghost".equals(getIntent().getAction())) {
+            org.telegram.utils.lotus.GhostController gc = org.telegram.utils.lotus.GhostController.getInstance();
+            int scope = gc.resolveEffectiveScope(currentAccount);
+            gc.setGhostMasterEnabled(scope, true);
+        }
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
         }
@@ -510,6 +532,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         frameLayout.addView(themeSwitchSunView, LayoutHelper.createFrame(48, 48));
         themeSwitchSunView.setVisibility(View.GONE);
         frameLayout.addView(bottomSheetTabsOverlay = new BottomSheetTabsOverlay(this));
+        org.telegram.ui.Components.lotus.LotusSnowOverlayView lotusSnowOverlay = new org.telegram.ui.Components.lotus.LotusSnowOverlayView(this);
+        frameLayout.addView(lotusSnowOverlay, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         frameLayout.addView(fireworksOverlay = new FireworksOverlay(this) {
             {
                 setVisibility(GONE);
@@ -2942,6 +2966,16 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     open_settings = 1;
                 } else if (intent.getAction().equals("new_dialog")) {
                     open_new_dialog = 1;
+                } else if (intent.getAction().equals("lotus_enter_ghost")) {
+                    org.telegram.utils.lotus.GhostController gc = org.telegram.utils.lotus.GhostController.getInstance();
+                    int scope = gc.resolveEffectiveScope(currentAccount);
+                    gc.setGhostMasterEnabled(scope, true);
+                    AndroidUtilities.runOnUIThread(() -> {
+                        try {
+                            android.widget.Toast.makeText(LaunchActivity.this, LocaleController.getString(R.string.LotusGhostEnteredToast), android.widget.Toast.LENGTH_SHORT).show();
+                        } catch (Throwable ignore) {
+                        }
+                    }, 300);
                 } else if (intent.getAction().startsWith("com.tmessages.openchat")) {
 //                    Integer chatIdInt = intent.getIntExtra("chatId", 0);
                     long chatId = intent.getLongExtra("chatId", 0);
@@ -6929,6 +6963,10 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
             if (VoIPService.getSharedInstance() == null) {
                 MessagesController.getInstance(account).ignoreSetOnline = false;
             }
+            GhostController.getInstance().onAppBackgrounded();
+            if (org.telegram.utils.lotus.SpyController.hasInstance()) {
+                org.telegram.utils.lotus.SpyController.getInstance().flushPendingWrites();
+            }
         });
         onPasscodePause();
         actionBarLayout.onPause();
@@ -7236,7 +7274,20 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         super.onResume();
         WidgetMedia.onAppPaused(false);
         isResumed = true;
+        AndroidUtilities.setPreferredMaxRefreshRate(getWindow());
+        if (org.telegram.utils.settings.SharedSettings.musicRpcEnabled.get()
+                && (!org.telegram.utils.lotus.LotusMusicRpcController.hasInstance()
+                || !org.telegram.utils.lotus.LotusMusicRpcController.getInstance().isInitialized())) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (org.telegram.utils.settings.SharedSettings.musicRpcEnabled.get()) {
+                    org.telegram.utils.lotus.LotusMusicRpcController.getInstance().init();
+                }
+            }, 400);
+        }
         PipCoordinator.getInstance().onActivityResume(this);
+        if (org.telegram.utils.settings.SharedSettings.backgroundService.get()) {
+            ApplicationLoader.startPushService();
+        }
         if (onResumeStaticCallback != null) {
             onResumeStaticCallback.run();
             onResumeStaticCallback = null;
@@ -7244,6 +7295,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SYSTEM) {
             Theme.checkAutoNightThemeConditions();
         }
+        Theme.checkMonetThemeColors();
         LocationController.onAppResumed();
         checkWasMutedByAdmin(true);
         //FileLog.d("UI resume time = " + (SystemClock.elapsedRealtime() - ApplicationLoader.startTime));
@@ -7419,6 +7471,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         if (Theme.selectedAutoNightType == Theme.AUTO_NIGHT_TYPE_SYSTEM) {
             Theme.checkAutoNightThemeConditions();
         }
+        Theme.checkMonetThemeColors();
     }
 
     @Override
@@ -7577,6 +7630,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         } else if (id == NotificationCenter.didSetPasscode) {
             flagSecureReason.invalidate();
         } else if (id == NotificationCenter.reloadInterface) {
+            Theme.refreshLotusFonts();
+            org.telegram.utils.lotus.LotusIconPackManager.getInstance().refreshActiveCache();
             boolean last = mainFragmentsStack.size() > 1 && mainFragmentsStack.get(mainFragmentsStack.size() - 1) instanceof ProfileActivity;
             if (last) {
                 ProfileActivity profileActivity = (ProfileActivity) mainFragmentsStack.get(mainFragmentsStack.size() - 1);

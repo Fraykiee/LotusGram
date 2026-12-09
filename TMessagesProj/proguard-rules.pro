@@ -94,6 +94,27 @@
 -keep class ru.noties.jlatexmath.** { *; }
 -dontwarn org.scilab.forge.jlatexmath.**
 
+# LotusGram settings & controllers enums loaded via Enum.valueOf
+-keep enum org.telegram.utils.settings.** { *; }
+-keep enum org.telegram.utils.lotus.** { *; }
+
+# LotusGram sandboxed JS/Python plugin engine (Rhino interpreted mode + JS bridge API)
+-keep class org.telegram.utils.lotus.plugins.** { *; }
+-keep class org.mozilla.javascript.* { *; }
+-keep class org.mozilla.javascript.jdk18.** { *; }
+-keep class org.mozilla.javascript.regexp.** { *; }
+-keep class org.mozilla.javascript.json.** { *; }
+-keep class org.mozilla.javascript.typedarrays.** { *; }
+-keep class org.mozilla.javascript.ast.** { *; }
+-keep class org.mozilla.javascript.v8dtoa.** { *; }
+-keep class org.mozilla.javascript.annotations.** { *; }
+-keep class org.mozilla.javascript.debug.** { *; }
+-keep class org.mozilla.javascript.xml.** { *; }
+-keep class org.mozilla.javascript.serialize.** { *; }
+-keep class org.mozilla.javascript.commonjs.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn org.mozilla.classfile.**
+
 # Use -keep to explicitly keep any other classes shrinking would remove
 #-dontoptimize
 #-dontobfuscate

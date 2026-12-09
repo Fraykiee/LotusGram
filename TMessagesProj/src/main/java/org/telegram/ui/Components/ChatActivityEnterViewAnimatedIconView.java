@@ -53,6 +53,34 @@ public class ChatActivityEnterViewAnimatedIconView extends RLottieImageView {
         }
         State fromState = currentState;
         currentState = state;
+        if (state != null && !org.telegram.utils.lotus.LotusIconPackManager.isDefaultPackFast()) {
+            int packRes = resolveLotusPackStateDrawable(state);
+            if (packRes != 0) {
+                clearAnimationDrawable();
+                Drawable d = org.telegram.utils.lotus.LotusIconPackManager.getInstance().getDrawable(getContext(), packRes);
+                if (d != null) {
+                    setImageDrawable(d.mutate());
+                } else {
+                    setImageResource(packRes);
+                }
+                if (animate && fromState != null) {
+                    animate().cancel();
+                    setScaleX(0.78f);
+                    setScaleY(0.78f);
+                    animate().scaleX(1f).scaleY(1f).setDuration(180)
+                            .setInterpolator(CubicBezierInterpolator.EASE_OUT_BACK).start();
+                }
+                switch (state) {
+                    case VOICE:
+                        setContentDescription(LocaleController.getString(R.string.AccDescrVoiceMessage));
+                        break;
+                    case VIDEO:
+                        setContentDescription(LocaleController.getString(R.string.AccDescrVideoMessage));
+                        break;
+                }
+                return;
+            }
+        }
         if (!animate || fromState == null || getState(fromState, currentState) == null) {
             RLottieDrawable drawable = stateMap.get(getAnyState(currentState));
             drawable.stop();
@@ -142,6 +170,25 @@ public class ChatActivityEnterViewAnimatedIconView extends RLottieImageView {
 
     public State getCurrentState() {
         return currentState;
+    }
+
+    private static int resolveLotusPackStateDrawable(State state) {
+        switch (state) {
+            case VOICE:
+                return R.drawable.input_mic;
+            case VIDEO:
+                return R.drawable.input_video;
+            case SMILE:
+                return R.drawable.input_smile;
+            case KEYBOARD:
+                return R.drawable.input_keyboard;
+            case STICKER:
+                return R.drawable.msg_sticker;
+            case GIF:
+                return R.drawable.msg_gif;
+            default:
+                return 0;
+        }
     }
 
     private TransitState getAnyState(State from) {

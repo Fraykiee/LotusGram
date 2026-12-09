@@ -299,7 +299,16 @@ public class FileLoadOperation {
     }
 
     private void updateParams() {
-        if ((preloadPrefixSize > 0 || MessagesController.getInstance(currentAccount).config.getfileExperimentalParams.get()) && !forceSmallChunk) {
+        org.telegram.utils.settings.SharedSettings.DownloadSpeedBoost boost = org.telegram.utils.settings.SharedSettings.downloadSpeedBoost.get();
+        if (boost == org.telegram.utils.settings.SharedSettings.DownloadSpeedBoost.ULTRA && !forceSmallChunk) {
+            downloadChunkSizeBig = 1024 * 1024;
+            maxDownloadRequests = 12;
+            maxDownloadRequestsBig = 12;
+        } else if (boost == org.telegram.utils.settings.SharedSettings.DownloadSpeedBoost.FAST && !forceSmallChunk) {
+            downloadChunkSizeBig = 1024 * 512;
+            maxDownloadRequests = 8;
+            maxDownloadRequestsBig = 8;
+        } else if ((preloadPrefixSize > 0 || MessagesController.getInstance(currentAccount).config.getfileExperimentalParams.get()) && !forceSmallChunk) {
             downloadChunkSizeBig = 1024 * 512;
             maxDownloadRequests = 8;
             maxDownloadRequestsBig = 8;

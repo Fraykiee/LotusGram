@@ -272,6 +272,8 @@ import org.telegram.ui.community.CommunityPendingRequestsActivity;
 import org.telegram.ui.community.CommunityUtils;
 import org.telegram.ui.community.cells.CommunityRequestsCell;
 import org.telegram.utils.glass.GlassEngine;
+import org.telegram.utils.lotus.GhostController;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -503,6 +505,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private ValueAnimator contactsAlphaAnimator;
     private ViewPage[] viewPages;
     private ActionBarMenuItem passcodeItem;
+    private ActionBarMenuItem ghostItem;
     private ActionBarMenuItem downloadsItem;
     private DownloadProgressIcon downloadProgressIcon;
     private boolean downloadsItemVisible;
@@ -2854,6 +2857,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 .add(NotificationCenter.currentUserPremiumStatusChanged);
 
             observersGroup.addGlobal(NotificationCenter.didSetPasscode);
+            observersGroup.addGlobal(NotificationCenter.lotusGhostUpdated);
+            observersGroup.addGlobal(NotificationCenter.lotusBadgesUpdated);
+            org.telegram.utils.lotus.LotusBadgesController.getInstance().syncIfNeeded(false);
         }
         observersGroup
             .add(NotificationCenter.messagesDeleted)
@@ -2992,6 +2998,42 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         if (selectAnimatedEmojiDialog != null && selectAnimatedEmojiDialog.getContentView() instanceof SelectAnimatedEmojiDialog) {
             SimpleTextView textView = actionBar.getTitleTextView();
             ((SelectAnimatedEmojiDialog) selectAnimatedEmojiDialog.getContentView()).setScrimDrawable(textView != null && textView.getRightDrawable() == statusDrawable ? statusDrawable : null, textView);
+        }
+        if (actionBar != null && !onlySelect && folderId == 0 && communityId == 0) {
+            boolean hasStatus = !org.telegram.utils.settings.SharedSettings.hideActionBarStatus.get() && statusDrawable != null && !statusDrawable.isEmpty();
+            SimpleTextView tv = actionBar.getTitleTextView();
+            if (tv != null) {
+                tv.setRightDrawable(hasStatus ? statusDrawable : null);
+            }
+        }
+        updateActionBarLotusBadge();
+    }
+
+    private void updateActionBarLotusBadge() {
+        if (dialogStoriesCell != null) {
+            dialogStoriesCell.updateLotusBadge();
+        }
+        if (actionBar == null || onlySelect || folderId != 0 || communityId != 0) {
+            return;
+        }
+        SimpleTextView titleView = actionBar.getTitleTextView();
+        if (titleView == null) {
+            return;
+        }
+        long selfId = getUserConfig().getClientUserId();
+        org.telegram.utils.lotus.LotusBadgesController.BadgeInfo badge =
+                org.telegram.utils.lotus.LotusBadgesController.getInstance().getBadgeForUser(selfId);
+        Drawable badgeDrawable = badge != null
+                ? org.telegram.utils.lotus.LotusBadgesController.getInstance().getBadgeDrawable(badge, 20)
+                : null;
+        titleView.setRightDrawable2(badgeDrawable);
+        if (badgeDrawable != null) {
+            final org.telegram.utils.lotus.LotusBadgesController.BadgeInfo finalBadge = badge;
+            titleView.setRightDrawable2OnClick(v ->
+                    org.telegram.utils.lotus.LotusBadgesController.showBadgeDialog(DialogsActivity.this, finalBadge)
+            );
+        } else {
+            titleView.setRightDrawable2OnClick(null);
         }
     }
 
@@ -3214,6 +3256,27 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
             passcodeItem = menu.addItem(1, R.drawable.outline_header_lock_24);
             passcodeItem.setContentDescription(getString(R.string.AccDescrPasscodeLock));
+
+            ghostItem = menu.addItem(-101, R.drawable.ic_lotus_ghost);
+            ghostItem.setContentDescription(getString(R.string.LotusGhostTitle));
+            ghostItem.setOnClickListener(v -> {
+                GhostController gc = GhostController.getInstance();
+                int scope = gc.resolveEffectiveScope(currentAccount);
+                boolean enable = !gc.isGhostMasterEnabled(scope);
+                gc.setGhostMasterEnabled(scope, enable);
+                updateGhostItemState();
+                if (getParentLayout() != null) {
+                    BulletinFactory.of(DialogsActivity.this).createSimpleBulletin(
+                            R.raw.info,
+                            getString(enable ? R.string.LotusGhostEnabledToast : R.string.LotusGhostDisabledToast)
+                    ).show();
+                }
+            });
+            ghostItem.setOnLongClickListener(v -> {
+                presentFragment(new LotusGhostActivity());
+                return true;
+            });
+            updateGhostItemState();
 
             downloadsItem = menu.addItem(3, new ColorDrawable(Color.TRANSPARENT));
             downloadsItem.addView(downloadProgressIcon = new DownloadProgressIcon(currentAccount, context));
@@ -3458,14 +3521,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             } else {
                 statusDrawable = new AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable(null, dp(26));
                 statusDrawable.center = true;
-                logoDrawable = context.getResources().getDrawable(R.drawable.telegram_logo_2).mutate();
-                logoDrawable.setBounds(0, dp(2), logoDrawable.getIntrinsicWidth(), dp(2) + logoDrawable.getIntrinsicHeight());
-                // a new drawable (also when the view is recreated after a theme switch made elsewhere): remember its tint, the
-                // theme hook only recolors when the color differs from the last one applied
-                logoDrawable.setColorFilter(lastLogoDrawableColor = getThemedColor(Theme.key_telegram_color_dialogsLogo), PorterDuff.Mode.MULTIPLY);
-                SpannableStringBuilder ssb = new SpannableStringBuilder(getString(R.string.AppName));
-                ssb.setSpan(new ImageSpan(logoDrawable), 0, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                actionBar.setTitle(ssb, statusDrawable);
+                statusDrawable.setBounds(0, 0, dp(26), dp(26));
+                logoDrawable = null;
+                lastLogoDrawableColor = 0;
+                boolean hasStatus = !org.telegram.utils.settings.SharedSettings.hideActionBarStatus.get() && statusDrawable != null && !statusDrawable.isEmpty();
+                actionBar.setTitle(org.telegram.utils.lotus.LotusTextUtils.resolveDialogsTitle(currentAccount), hasStatus ? statusDrawable : null);
+                updateActionBarLotusBadge();
+                if (actionBar.getTitleTextView() != null) {
+                    statusDrawable.setParentView(actionBar.getTitleTextView());
+                }
                 updateStatus(UserConfig.getInstance(currentAccount).getCurrentUser(), false);
             }
             if (folderId == 0) {
@@ -4317,6 +4381,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             };
             viewPage.layoutManager.setOrientation(LinearLayoutManager.VERTICAL);
+            viewPage.layoutManager.setItemPrefetchEnabled(true);
+            viewPage.layoutManager.setInitialPrefetchItemCount(6);
+            viewPage.listView.setItemViewCacheSize(8);
             viewPage.listView.setLayoutManager(viewPage.layoutManager);
             viewPage.listView.setVerticalScrollbarPosition(LocaleController.isRTL ? RecyclerListView.SCROLLBAR_POSITION_LEFT : RecyclerListView.SCROLLBAR_POSITION_RIGHT);
             viewPage.addView(viewPage.listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
@@ -6678,7 +6745,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 break;
             }
         }
-        boolean visible = !getUserConfig().isPremium() && !getMessagesController().premiumFeaturesBlocked() && visibleByDownload && visibleByPosition;
+        boolean visible = !SharedSettings.localPremium.get() && !SharedSettings.disableAds.get() && !getUserConfig().isPremium() && !getMessagesController().premiumFeaturesBlocked() && visibleByDownload && visibleByPosition;
         animatorSpeedButtonVisible.setValue(visible, true);
     }
 
@@ -6847,9 +6914,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     selectWithStableId = true;
                 }
                 filterTabsView.removeTabs();
+                boolean hideAllChats = org.telegram.utils.settings.SharedSettings.hideAllChatsTab.get() && filters.size() > 1;
                 for (int a = 0, N = filters.size(); a < N; a++) {
                     if (filters.get(a).isDefault()) {
-                        filterTabsView.addTab(a, 0, LocaleController.getString(R.string.FilterAllChats), null, false, true, filters.get(a).locked);
+                        if (!hideAllChats) {
+                            filterTabsView.addTab(a, 0, LocaleController.getString(R.string.FilterAllChats), null, false, true, filters.get(a).locked);
+                        }
                     } else {
                         final MessagesController.DialogFilter filter = filters.get(a);
                         filterTabsView.addTab(a, filter.localId, filter.name, filter.entities, filter.title_noanimate, false, filters.get(a).locked);
@@ -7037,7 +7107,15 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         listViewTick();
         if (dialogStoriesCell != null) {
             dialogStoriesCell.onResume();
+            dialogStoriesCell.updateStatus(UserConfig.getInstance(currentAccount).getCurrentUser(), false);
         }
+        if (actionBar != null && !onlySelect && folderId == 0 && communityId == 0) {
+            boolean hasStatus = !org.telegram.utils.settings.SharedSettings.hideActionBarStatus.get() && statusDrawable != null && !statusDrawable.isEmpty();
+            actionBar.setTitle(org.telegram.utils.lotus.LotusTextUtils.resolveDialogsTitle(currentAccount),
+                    hasStatus ? statusDrawable : null);
+            updateActionBarLotusBadge();
+        }
+        updateFloatingButtonVisibility(false);
         if (rightSlidingDialogContainer != null) {
             rightSlidingDialogContainer.onResume();
         }
@@ -8885,7 +8963,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void updateFloatingButtonVisibility(boolean animated) {
-        final boolean isVisible = !(onlySelect && initialDialogsType != 10 || folderId != 0 || communityId != 0 || inPreviewMode || (searching && !onlySelect) || floatingButtonHidden);
+        final boolean isVisible = !org.telegram.utils.settings.SharedSettings.hideFab.get()
+                && !(onlySelect && initialDialogsType != 10 || folderId != 0 || communityId != 0 || inPreviewMode || (searching && !onlySelect) || floatingButtonHidden);
 
         if (floatingButton3 != null) {
             floatingButton3.setButtonVisible(isVisible, animated);
@@ -10806,6 +10885,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             dialogsLoaded[currentAccount] = false;
         } else if (id == NotificationCenter.encryptedChatUpdated) {
             updateVisibleRows(0);
+        } else if (id == NotificationCenter.lotusGhostUpdated) {
+            updateGhostItemState();
+        } else if (id == NotificationCenter.lotusBadgesUpdated) {
+            updateActionBarLotusBadge();
+            updateVisibleRows(MessagesController.UPDATE_MASK_NAME);
         } else if (id == NotificationCenter.contactsDidLoad) {
             if (viewPages == null || dialogsListFrozen) {
                 return;
@@ -12701,7 +12785,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         boolean onlySelfStories = !isArchive() && getStoriesController().hasOnlySelfStories();
         boolean newVisibility;
-        if (communityId != 0) {
+        if (org.telegram.utils.settings.SharedSettings.hideStories.get()) {
+            onlySelfStories = false;
+            newVisibility = false;
+        } else if (communityId != 0) {
             newVisibility = false;
         } else if (isArchive()) {
             newVisibility = !getStoriesController().getHiddenList().isEmpty();
@@ -14058,6 +14145,25 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         final float factor3 = 1f - animatorDoneButtonVisible.getFloatValue();
         final float factor = factor0 * factor1 * factor2 * factor3;
         FragmentFloatingButton.setAnimatedVisibility(passcodeItem, factor);
+        if (ghostItem != null) {
+            final float ghostBase = SharedSettings.ghostStatusInDialogs.get() ? 1f : 0f;
+            FragmentFloatingButton.setAnimatedVisibility(ghostItem, ghostBase * factor1 * factor2 * factor3);
+        }
+    }
+
+    private void updateGhostItemState() {
+        if (ghostItem == null) return;
+        boolean show = SharedSettings.ghostStatusInDialogs.get();
+        GhostController gc = GhostController.getInstance();
+        boolean active = gc.isGhostMasterEnabled(gc.resolveEffectiveScope(currentAccount));
+        ghostItem.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (ghostItem.getIconView() != null) {
+            int color = active
+                    ? getThemedColor(Theme.key_chats_actionBackground)
+                    : getThemedColor(Theme.key_actionBarDefaultIcon);
+            ghostItem.setIconColor(color);
+            ghostItem.getIconView().setAlpha(active ? 1.0f : 0.48f);
+        }
     }
 
     private void checkUi_itemDownloadsVisibility() {
@@ -14323,7 +14429,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         final ArrayList<Integer> accountNumbers = new ArrayList<>();
 
         accountNumbers.clear();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+        for (int a : UserConfig.getKnownActiveSlots()) {
             if (UserConfig.getInstance(a).isClientActivated()) {
                 accountNumbers.add(a);
             }
@@ -14455,7 +14561,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             premiumStar.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.MULTIPLY));
         }
         if (statusDrawable != null) {
+            statusDrawable.resetAnimation();
+            statusDrawable.setBounds(0, 0, dp(26), dp(26));
             statusDrawable.setColor(color);
+            if (actionBar != null && actionBar.getTitleTextView() != null) {
+                actionBar.getTitleTextView().invalidate();
+            }
         }
         if (animatedStatusView != null) {
             animatedStatusView.setColor(color);

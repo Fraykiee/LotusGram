@@ -419,6 +419,7 @@ final class RoundVideoCodecRecorder implements RoundVideoGlProcessor.FrameTiming
                     continue;
                 }
                 int framesRead = bytesRead / AUDIO_BYTES_PER_FRAME;
+                org.telegram.utils.lotus.LotusRoundBurstEngine.mixIntoRecordedPcm(buffer, framesRead * AUDIO_BYTES_PER_FRAME);
                 if (audioBasePtsUs == Long.MIN_VALUE) {
                     audioBasePtsUs = resolveAudioBasePtsUs(framesRead);
                     diagnostics.log("first audio input: basePtsUs=" + audioBasePtsUs

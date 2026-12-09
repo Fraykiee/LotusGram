@@ -1503,6 +1503,16 @@ public class AnimatedEmojiDrawable extends Drawable {
             return size;
         }
 
+        public int getEffectiveIntrinsicWidth() {
+            if (!center && drawables[0] != null && !(drawables[0] instanceof AnimatedEmojiDrawable)) {
+                int dw = drawables[0].getIntrinsicWidth();
+                if (dw > 0 && dw < size) {
+                    return dw;
+                }
+            }
+            return size;
+        }
+
         @Override
         public int getIntrinsicHeight() {
             return size;

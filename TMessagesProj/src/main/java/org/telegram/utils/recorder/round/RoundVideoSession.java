@@ -401,7 +401,7 @@ public final class RoundVideoSession {
         public boolean canControlPreview() { return state == State.PREVIEWING; }
 
         /** Returns whether zoom, flash and live camera switching are available. */
-        public boolean canControlCamera() { return state == State.RECORDING && !cameraSwitching; }
+        public boolean canControlCamera() { return state == State.RECORDING; }
 
         /** Returns whether the current recording can be finalized. */
         public boolean canFinish() { return state == State.RECORDING || state == State.PREVIEWING; }

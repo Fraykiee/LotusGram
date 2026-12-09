@@ -153,6 +153,7 @@ import com.google.android.gms.tasks.Task;
 import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.utils.proxy.ProxySettings;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.messenger.utils.CustomHtml;
 import org.telegram.messenger.utils.DebugRecordingCanvas;
 import org.telegram.tgnet.ConnectionsManager;
@@ -260,9 +261,26 @@ public class AndroidUtilities {
     public static ThreadLocal<byte[]> readBufferLocal = new ThreadLocal<>();
     public static ThreadLocal<byte[]> bufferLocal = new ThreadLocal<>();
 
+    public static boolean hasCustomLotusFont() {
+        try {
+            String f = org.telegram.utils.settings.SharedSettings.lotusCustomFont.get();
+            return f != null && !f.isEmpty() && !"default".equals(f);
+        } catch (Throwable ignore) {
+            return false;
+        }
+    }
+
+    public static Typeface getRegularTypeface() {
+        if (!hasCustomLotusFont()) {
+            return Typeface.DEFAULT;
+        }
+        Typeface t = getTypeface("fonts/rregular.ttf");
+        return t != null ? t : Typeface.DEFAULT;
+    }
+
     public static Typeface bold() {
         if (mediumTypeface == null) {
-            if (SharedConfig.useSystemBoldFont && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (!hasCustomLotusFont() && SharedConfig.useSystemBoldFont && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 mediumTypeface = Typeface.create(null, 500, false);
             } else {
                 mediumTypeface = getTypeface(TYPEFACE_ROBOTO_MEDIUM);
@@ -293,6 +311,7 @@ public class AndroidUtilities {
     public static Point displaySize = new Point();
     public static float screenRefreshRate = 60;
     public static float screenMaxRefreshRate = 60;
+    public static int screenPreferredDisplayModeId = 0;
     public static float screenRefreshTime = 1000 / screenRefreshRate;
     public static int roundMessageSize;
     public static int roundPlayingMessageSize;
@@ -2518,27 +2537,123 @@ public class AndroidUtilities {
         return result;
     }
 
-    public static Typeface getTypeface(String assetPath) {
+    public static void clearLotusTypefaceCache() {
         synchronized (typefaceCache) {
-            if (!typefaceCache.containsKey(assetPath)) {
+            typefaceCache.clear();
+            mediumTypeface = null;
+        }
+        try {
+            Theme.refreshLotusFonts();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    public static void applyLotusFontToViewTree(View root) {
+        if (root == null) return;
+        if (root instanceof android.widget.TextView) {
+            android.widget.TextView tv = (android.widget.TextView) root;
+            Typeface cur = tv.getTypeface();
+            boolean isBold = cur != null && cur.isBold();
+            boolean isItalic = cur != null && cur.isItalic();
+            if (isBold && isItalic) {
+                tv.setTypeface(getTypeface(TYPEFACE_ROBOTO_MEDIUM_ITALIC));
+            } else if (isBold) {
+                tv.setTypeface(bold());
+            } else if (isItalic) {
+                tv.setTypeface(getTypeface("fonts/ritalic.ttf"));
+            } else {
+                tv.setTypeface(getRegularTypeface());
+            }
+        } else if (root instanceof org.telegram.ui.ActionBar.SimpleTextView) {
+            org.telegram.ui.ActionBar.SimpleTextView stv = (org.telegram.ui.ActionBar.SimpleTextView) root;
+            Typeface cur = stv.getPaint().getTypeface();
+            if (cur != null && cur.isBold()) {
+                stv.setTypeface(bold());
+            } else {
+                stv.setTypeface(getRegularTypeface());
+            }
+        } else if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) root;
+            for (int i = 0, n = vg.getChildCount(); i < n; i++) {
+                applyLotusFontToViewTree(vg.getChildAt(i));
+            }
+        }
+    }
+
+    public static Typeface getTypeface(String assetPath) {
+        String lotusFont = null;
+        try {
+            lotusFont = org.telegram.utils.settings.SharedSettings.lotusCustomFont.get();
+        } catch (Throwable ignore) {
+        }
+        boolean hasCustom = lotusFont != null && !"default".equals(lotusFont) && !lotusFont.isEmpty();
+        if ("fonts/rregular.ttf".equals(assetPath) && !hasCustom) {
+            return Typeface.DEFAULT;
+        }
+        String cacheKey = hasCustom
+                ? (lotusFont + "|" + assetPath)
+                : assetPath;
+        synchronized (typefaceCache) {
+            if (!typefaceCache.containsKey(cacheKey)) {
                 try {
-                    Typeface t;
-                    if (Build.VERSION.SDK_INT >= 26) {
-                        Typeface.Builder builder = new Typeface.Builder(ApplicationLoader.applicationContext.getAssets(), assetPath);
-                        if (assetPath.contains("rextrabold")) {
-                            builder.setWeight(800);
+                    Typeface t = null;
+                    boolean isBold = assetPath != null && (assetPath.contains("medium") || assetPath.contains("rbold") || assetPath.contains("rextrabold") || assetPath.contains("mw_bold"));
+                    boolean isItalic = assetPath != null && assetPath.contains("italic");
+                    int style = (isBold && isItalic) ? Typeface.BOLD_ITALIC : (isBold ? Typeface.BOLD : (isItalic ? Typeface.ITALIC : Typeface.NORMAL));
+
+                    if (hasCustom) {
+                        if ("system".equals(lotusFont)) {
+                            t = Typeface.create(Typeface.DEFAULT, style);
+                        } else if ("mono".equals(lotusFont)) {
+                            t = Typeface.create(Typeface.MONOSPACE, style);
+                        } else if ("serif".equals(lotusFont)) {
+                            t = Typeface.create(Typeface.SERIF, style);
+                        } else if (ApplicationLoader.applicationContext != null) {
+                            File customFile = null;
+                            File fontsDir = ApplicationLoader.applicationContext.getExternalFilesDir("fonts");
+                            if (fontsDir != null) {
+                                File candidate = new File(fontsDir, lotusFont);
+                                if (candidate.exists() && candidate.isFile()) {
+                                    customFile = candidate;
+                                }
+                            }
+                            if (customFile == null) {
+                                try {
+                                    File docsFonts = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "LotusGram/Fonts");
+                                    File candidate = new File(docsFonts, lotusFont);
+                                    if (candidate.exists() && candidate.isFile()) {
+                                        customFile = candidate;
+                                    }
+                                } catch (Throwable ignore) {
+                                }
+                            }
+                            if (customFile != null) {
+                                Typeface base = Typeface.createFromFile(customFile);
+                                t = style != Typeface.NORMAL ? Typeface.create(base, style) : base;
+                            }
                         }
-                        if (assetPath.contains("medium") || assetPath.contains("rbold")) {
-                            builder.setWeight(700);
-                        }
-                        if (assetPath.contains("italic")) {
-                            builder.setItalic(true);
-                        }
-                        t = builder.build();
-                    } else {
-                        t = Typeface.createFromAsset(ApplicationLoader.applicationContext.getAssets(), assetPath);
                     }
-                    typefaceCache.put(assetPath, t);
+
+                    if (t == null) {
+                        if ("fonts/rregular.ttf".equals(assetPath)) {
+                            t = Typeface.DEFAULT;
+                        } else if (Build.VERSION.SDK_INT >= 26) {
+                            Typeface.Builder builder = new Typeface.Builder(ApplicationLoader.applicationContext.getAssets(), assetPath);
+                            if (assetPath.contains("rextrabold")) {
+                                builder.setWeight(800);
+                            }
+                            if (assetPath.contains("medium") || assetPath.contains("rbold")) {
+                                builder.setWeight(700);
+                            }
+                            if (assetPath.contains("italic")) {
+                                builder.setItalic(true);
+                            }
+                            t = builder.build();
+                        } else {
+                            t = Typeface.createFromAsset(ApplicationLoader.applicationContext.getAssets(), assetPath);
+                        }
+                    }
+                    typefaceCache.put(cacheKey, t);
                 } catch (Exception e) {
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.e("Could not get typeface '" + assetPath + "' because " + e.getMessage());
@@ -2546,7 +2661,7 @@ public class AndroidUtilities {
                     return null;
                 }
             }
-            return typefaceCache.get(assetPath);
+            return typefaceCache.get(cacheKey);
         }
     }
 
@@ -2896,13 +3011,35 @@ public class AndroidUtilities {
                     display.getSize(displaySize);
                     screenRefreshRate = display.getRefreshRate();
                     screenMaxRefreshRate = screenRefreshRate;
-                    float[] rates = display.getSupportedRefreshRates();
-                    if (rates != null) {
-                        for (int i = 0; i < rates.length; ++i) {
-                            if (rates[i] > screenMaxRefreshRate) {
-                                screenMaxRefreshRate = rates[i];
+                    screenPreferredDisplayModeId = 0;
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        Display.Mode currentMode = display.getMode();
+                        Display.Mode[] modes = display.getSupportedModes();
+                        if (modes != null && currentMode != null) {
+                            int cw = currentMode.getPhysicalWidth();
+                            int ch = currentMode.getPhysicalHeight();
+                            for (Display.Mode m : modes) {
+                                if (m.getPhysicalWidth() == cw && m.getPhysicalHeight() == ch && m.getRefreshRate() > screenMaxRefreshRate + 0.1f) {
+                                    screenMaxRefreshRate = m.getRefreshRate();
+                                    screenPreferredDisplayModeId = m.getModeId();
+                                }
+                            }
+                            if (screenPreferredDisplayModeId == 0 && screenMaxRefreshRate > 60.5f) {
+                                screenPreferredDisplayModeId = currentMode.getModeId();
                             }
                         }
+                    } else {
+                        float[] rates = display.getSupportedRefreshRates();
+                        if (rates != null) {
+                            for (int i = 0; i < rates.length; ++i) {
+                                if (rates[i] > screenMaxRefreshRate) {
+                                    screenMaxRefreshRate = rates[i];
+                                }
+                            }
+                        }
+                    }
+                    if (screenMaxRefreshRate > screenRefreshRate) {
+                        screenRefreshRate = screenMaxRefreshRate;
                     }
                     screenRefreshTime = 1000 / screenRefreshRate;
                 }
@@ -2949,14 +3086,25 @@ public class AndroidUtilities {
 
     public static void setPreferredMaxRefreshRate(Window window, float rate) {
         if (window == null) return;
-        final WindowManager wm = window.getWindowManager();
-        if (wm == null) return;
         WindowManager.LayoutParams params = window.getAttributes();
+        boolean changed = Math.abs(params.preferredRefreshRate - rate) > 0.2f;
         params.preferredRefreshRate = rate;
-        try {
-            wm.updateViewLayout(window.getDecorView(), params);
-        } catch (Exception e) {
-            FileLog.e(e);
+        if (Build.VERSION.SDK_INT >= 23 && screenPreferredDisplayModeId > 0 && rate >= screenMaxRefreshRate - 0.5f) {
+            if (params.preferredDisplayModeId != screenPreferredDisplayModeId) {
+                params.preferredDisplayModeId = screenPreferredDisplayModeId;
+                changed = true;
+            }
+        }
+        if (changed) {
+            try {
+                window.setAttributes(params);
+                if (rate > 0) {
+                    screenRefreshRate = rate;
+                    screenRefreshTime = 1000f / rate;
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
         }
     }
 
@@ -3111,6 +3259,13 @@ public class AndroidUtilities {
     }
 
     public static boolean isTablet() {
+        org.telegram.utils.settings.SharedSettings.TabletMode mode = org.telegram.utils.settings.SharedSettings.tabletMode.get();
+        if (mode == org.telegram.utils.settings.SharedSettings.TabletMode.ALWAYS) {
+            return true;
+        }
+        if (mode == org.telegram.utils.settings.SharedSettings.TabletMode.NEVER) {
+            return false;
+        }
         return isTabletInternal() && !SharedConfig.forceDisableTabletMode;
     }
 
@@ -3782,7 +3937,7 @@ public class AndroidUtilities {
         }
         File storageDir = null;
         if (Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())) {
-            storageDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Telegram");
+            storageDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "LotusGram");
             if (!storageDir.mkdirs()) {
                 if (!storageDir.exists()) {
                     if (BuildVars.LOGS_ENABLED) {
@@ -4195,7 +4350,7 @@ public class AndroidUtilities {
         float num_ = v;
         int count = 0;
         if (dif == 0) dif = v;
-        if (dif < 1000) {
+        if (dif < 1000 || !SharedSettings.roundNumbers.get()) {
             return AndroidUtilities.formatCount(v);
         }
         while (dif >= 1000 && count < numbersSignatureArray.length - 1) {
@@ -6749,7 +6904,12 @@ public class AndroidUtilities {
                     }
                     break;
             }
-            return formatString("TelegramVersion", R.string.TelegramVersion, String.format(Locale.US, "v%s (%d) %s", pInfo.versionName, code, abi));
+            String version = formatString("TelegramVersion", R.string.TelegramVersion, String.format(Locale.US, "v%s (%d) %s", pInfo.versionName, code, abi));
+            return version == null ? null : version
+                .replace("Telegram", "LotusGram")
+                .replace("Телеграм", "LotusGram")
+                .replace("تيليجرام", "LotusGram")
+                .replace("텔레그램", "LotusGram");
         } catch (Exception e) {
             FileLog.e(e);
         }

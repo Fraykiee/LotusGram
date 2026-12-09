@@ -22,11 +22,13 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RectF;
@@ -53,6 +55,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.IntDef;
+import androidx.core.graphics.ColorUtils;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
@@ -63,6 +66,8 @@ import org.telegram.messenger.AnimationNotificationsLocker;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
+import org.telegram.messenger.FileLoader;
+import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.LocationController;
 import org.telegram.messenger.MediaController;
@@ -73,6 +78,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.audioinfo.AudioInfo;
 import org.telegram.messenger.voip.GroupCallMessage;
 import org.telegram.messenger.voip.GroupCallMessagesController;
 import org.telegram.messenger.voip.VoIPService;
@@ -145,6 +151,12 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
     private RLottieImageView muteButton;
     private RLottieDrawable muteDrawable;
     private ImageView closeButton;
+    private FrameLayout miniPlayerThumbFrame;
+    private MiniCoverPlaceholderView miniPlayerPlaceholder;
+    private BackupImageView miniPlayerCoverView;
+    private MiniSkipButton miniPrevButton;
+    private MiniSkipButton miniNextButton;
+    private MiniProgressPlayButton miniProgressPlayButton;
     private ActionBarMenuItem playbackSpeedButton;
     private SpeedIconDrawable speedIcon;
     private ActionBarMenuSlider.SpeedSlider speedSlider;
@@ -477,6 +489,53 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
         };
         addView(subtitleTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 35, 10, 36 + (isSideMenued ? 64 : 0), 0));
 
+        miniPlayerThumbFrame = new FrameLayout(context);
+        miniPlayerThumbFrame.setVisibility(GONE);
+        miniPlayerPlaceholder = new MiniCoverPlaceholderView(context);
+        miniPlayerThumbFrame.addView(miniPlayerPlaceholder, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        miniPlayerCoverView = new BackupImageView(context);
+        miniPlayerCoverView.setRoundRadius(dp(8));
+        miniPlayerCoverView.setAspectFit(false);
+        miniPlayerCoverView.getImageReceiver().setDelegate((imageReceiver, set, thumb, memCache) -> {
+            Bitmap bmp = imageReceiver.getBitmap();
+            if (bmp != null && !bmp.isRecycled()) {
+                miniPlayerPlaceholder.setVisibility(INVISIBLE);
+            } else {
+                miniPlayerPlaceholder.setVisibility(VISIBLE);
+            }
+        });
+        miniPlayerThumbFrame.addView(miniPlayerCoverView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        addView(miniPlayerThumbFrame, LayoutHelper.createFrame(34, 34, Gravity.LEFT | Gravity.TOP, 10, 7, 0, 0));
+
+        miniPrevButton = new MiniSkipButton(context, true);
+        miniPrevButton.setVisibility(GONE);
+        miniPrevButton.setContentDescription(getString(R.string.AccDescrPrevious));
+        miniPrevButton.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            MediaController.getInstance().playPreviousMessage();
+        });
+        addView(miniPrevButton, LayoutHelper.createFrame(28, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, (isSideMenued ? 30 : 0) + 104, 0));
+
+        miniProgressPlayButton = new MiniProgressPlayButton(context);
+        miniProgressPlayButton.setVisibility(GONE);
+        miniProgressPlayButton.setOnClickListener(v -> {
+            if (MediaController.getInstance().isMessagePaused()) {
+                MediaController.getInstance().playMessage(MediaController.getInstance().getPlayingMessageObject());
+            } else {
+                MediaController.getInstance().pauseMessage(MediaController.getInstance().getPlayingMessageObject());
+            }
+        });
+        addView(miniProgressPlayButton, LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, (isSideMenued ? 30 : 0) + 66, 0));
+
+        miniNextButton = new MiniSkipButton(context, false);
+        miniNextButton.setVisibility(GONE);
+        miniNextButton.setContentDescription(getString(R.string.Next));
+        miniNextButton.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            MediaController.getInstance().playNextMessage();
+        });
+        addView(miniNextButton, LayoutHelper.createFrame(28, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, (isSideMenued ? 30 : 0) + 36, 0));
+
         joinButtonFlicker = new CellFlickerDrawable();
         joinButtonFlicker.setProgress(1);
         joinButtonFlicker.repeatEnabled = false;
@@ -804,7 +863,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                     did = chatActivity.getDialogId();
                     account = fragment.getCurrentAccount();
                 } else if (LocationController.getLocationsCount() == 1) {
-                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    for (int a : UserConfig.getKnownActiveSlots()) {
                         ArrayList<LocationController.SharingLocationInfo> arrayList = LocationController.getInstance(a).sharingLocationsUI;
                         if (!arrayList.isEmpty()) {
                             LocationController.SharingLocationInfo info = LocationController.getInstance(a).sharingLocationsUI.get(0);
@@ -1031,6 +1090,18 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                 playButton.setColorFilter(playButtonFilter = new PorterDuffColorFilter(playButtonFilterColor = playColor, PorterDuff.Mode.MULTIPLY));
             }
         }
+        if (miniPrevButton != null) {
+            miniPrevButton.invalidate();
+        }
+        if (miniNextButton != null) {
+            miniNextButton.invalidate();
+        }
+        if (miniProgressPlayButton != null) {
+            miniProgressPlayButton.updateThemeColors();
+        }
+        if (miniPlayerPlaceholder != null) {
+            miniPlayerPlaceholder.invalidate();
+        }
         if (closeButton != null) {
             final int closeColor = getThemedColor(Theme.key_inappPlayerClose);
             if (closeButtonFilter == null || closeColor != closeButtonFilterColor) {
@@ -1215,12 +1286,23 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
 
             subtitleTextView.setVisibility(GONE);
             joinButton.setVisibility(GONE);
+            if (miniPlayerThumbFrame != null) miniPlayerThumbFrame.setVisibility(GONE);
+            if (miniPrevButton != null) miniPrevButton.setVisibility(GONE);
+            if (miniProgressPlayButton != null) miniProgressPlayButton.setVisibility(GONE);
+            if (miniNextButton != null) miniNextButton.setVisibility(GONE);
+            if (closeButton != null) {
+                closeButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 0, 4, 0));
+            }
             closeButton.setVisibility(GONE);
             playButton.setVisibility(GONE);
             muteButton.setVisibility(GONE);
             importingImageView.setVisibility(GONE);
             importingImageView.stopAnimation();
             avatars.setVisibility(GONE);
+            if (miniPlayerThumbFrame != null) miniPlayerThumbFrame.setVisibility(GONE);
+            if (miniPrevButton != null) miniPrevButton.setVisibility(GONE);
+            if (miniProgressPlayButton != null) miniProgressPlayButton.setVisibility(GONE);
+            if (miniNextButton != null) miniNextButton.setVisibility(GONE);
             titleTextView.setTag(Theme.key_returnToCallText);
             for (int i = 0; i < 2; i++) {
                 TextView textView = i == 0 ? titleTextView.getTextView() : titleTextView.getNextTextView();
@@ -1252,6 +1334,13 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             titleTextView.setTag(Theme.key_inappPlayerTitle);
             subtitleTextView.setVisibility(GONE);
             joinButton.setVisibility(GONE);
+            if (miniPlayerThumbFrame != null) miniPlayerThumbFrame.setVisibility(GONE);
+            if (miniPrevButton != null) miniPrevButton.setVisibility(GONE);
+            if (miniProgressPlayButton != null) miniProgressPlayButton.setVisibility(GONE);
+            if (miniNextButton != null) miniNextButton.setVisibility(GONE);
+            if (closeButton != null) {
+                closeButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 0, 4, 0));
+            }
             closeButton.setVisibility(GONE);
             playButton.setVisibility(GONE);
             muteButton.setVisibility(GONE);
@@ -1277,6 +1366,10 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             importingImageView.setVisibility(GONE);
             importingImageView.stopAnimation();
             avatars.setVisibility(GONE);
+            if (miniPlayerThumbFrame != null) miniPlayerThumbFrame.setVisibility(GONE);
+            if (miniPrevButton != null) miniPrevButton.setVisibility(GONE);
+            if (miniProgressPlayButton != null) miniProgressPlayButton.setVisibility(GONE);
+            if (miniNextButton != null) miniNextButton.setVisibility(GONE);
             for (int i = 0; i < 2; i++) {
                 TextView textView = i == 0 ? titleTextView.getTextView() : titleTextView.getNextTextView();
                 if (textView == null) {
@@ -1291,10 +1384,46 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             if (style == STYLE_LIVE_STORY) {
                 playButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.TOP | Gravity.LEFT, 8, 0, 0, 0));
                 titleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 35 + 16, 0, (isSideMenued ? 64 : 0) + 36, 0));
+                closeButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 0, 4, 0));
                 closeButton.setVisibility(GONE);
             } else if (style == STYLE_AUDIO_PLAYER) {
-                playButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.TOP | Gravity.LEFT, 3, 0, 0, 0));
-                titleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 37, 0, (isSideMenued ? 64 : 0) + 36, 0));
+                playButton.setVisibility(GONE);
+                if (miniPlayerThumbFrame != null) {
+                    miniPlayerThumbFrame.setVisibility(VISIBLE);
+                }
+                if (miniProgressPlayButton != null) {
+                    miniProgressPlayButton.setVisibility(VISIBLE);
+                }
+                final int sidePad = isSideMenued ? 30 : 0;
+                closeButton.setLayoutParams(LayoutHelper.createFrame(32, 32, Gravity.RIGHT | Gravity.TOP, 0, 8, 4 + sidePad, 0));
+                if (miniNextButton != null) {
+                    miniNextButton.setLayoutParams(LayoutHelper.createFrame(28, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 36 + sidePad, 0));
+                }
+                if (miniProgressPlayButton != null) {
+                    miniProgressPlayButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 66 + sidePad, 0));
+                }
+                if (miniPrevButton != null) {
+                    miniPrevButton.setLayoutParams(LayoutHelper.createFrame(28, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 104 + sidePad, 0));
+                }
+                titleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 20, Gravity.LEFT | Gravity.TOP, 54, 5, 136 + sidePad, 0));
+                subtitleTextView.setVisibility(VISIBLE);
+                subtitleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.LEFT | Gravity.TOP, 54, 24, 136 + sidePad, 0));
+                for (int i = 0; i < 2; i++) {
+                    TextView tv = i == 0 ? titleTextView.getTextView() : titleTextView.getNextTextView();
+                    if (tv != null) {
+                        tv.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                        tv.setTypeface(AndroidUtilities.bold());
+                        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+                        ThemeBind.textColor(tv, Theme.key_inappPlayerTitle, resourcesProvider);
+                    }
+                    TextView stv = i == 0 ? subtitleTextView.getTextView() : subtitleTextView.getNextTextView();
+                    if (stv != null) {
+                        stv.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                        stv.setTypeface(Typeface.DEFAULT);
+                        stv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+                        ThemeBind.textColor(stv, Theme.key_inappPlayerClose, resourcesProvider);
+                    }
+                }
                 createPlaybackSpeedButton();
                 if (playbackSpeedButton != null) {
                     playbackSpeedButton.setVisibility(VISIBLE);
@@ -1304,6 +1433,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             } else {
                 playButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.TOP | Gravity.LEFT, 8, 0, 0, 0));
                 titleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 35 + 16, 0, (isSideMenued ? 64 : 0) + 36, 0));
+                closeButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 0, 4, 0));
                 closeButton.setContentDescription(getString(R.string.AccDescrStopLiveLocation));
             }
         } else if (style == STYLE_INACTIVE_GROUP_CALL) {
@@ -1342,6 +1472,13 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                 subtitleTextView.setTranslationX(-dp(36));
             }
 
+            if (miniPlayerThumbFrame != null) miniPlayerThumbFrame.setVisibility(GONE);
+            if (miniPrevButton != null) miniPrevButton.setVisibility(GONE);
+            if (miniProgressPlayButton != null) miniProgressPlayButton.setVisibility(GONE);
+            if (miniNextButton != null) miniNextButton.setVisibility(GONE);
+            if (closeButton != null) {
+                closeButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 0, 4, 0));
+            }
             closeButton.setVisibility(GONE);
             playButton.setVisibility(GONE);
             if (playbackSpeedButton != null) {
@@ -1390,6 +1527,13 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             }
 
             titleTextView.setTag(Theme.key_returnToCallText);
+            if (miniPlayerThumbFrame != null) miniPlayerThumbFrame.setVisibility(GONE);
+            if (miniPrevButton != null) miniPrevButton.setVisibility(GONE);
+            if (miniProgressPlayButton != null) miniProgressPlayButton.setVisibility(GONE);
+            if (miniNextButton != null) miniNextButton.setVisibility(GONE);
+            if (closeButton != null) {
+                closeButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 0, 4, 0));
+            }
             closeButton.setVisibility(GONE);
             playButton.setVisibility(GONE);
             subtitleTextView.setVisibility(GONE);
@@ -1421,7 +1565,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
 
         removeObservers();
         if (!isLocation) {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            for (int a : UserConfig.getKnownActiveSlots()) {
                 GroupCallMessagesController.getInstance(a).unsubscribeFromCallMessages(0, this);
             }
         }
@@ -1465,7 +1609,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                 .add(NotificationCenter.liveLocationsCacheChanged);
             checkLiveLocation(true);
         } else {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            for (int a : UserConfig.getKnownActiveSlots()) {
                 observersGroup[a] = NotificationCenter.getInstance(a)
                     .createObserversGroup(this)
                     .add(NotificationCenter.messagePlayingDidReset)
@@ -1622,6 +1766,9 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             avatars.invalidate();
         } else if (id == NotificationCenter.messagePlayingProgressDidChanged) {
             if (currentStyle == STYLE_AUDIO_PLAYER) {
+                if (miniProgressPlayButton != null) {
+                    miniProgressPlayButton.invalidate();
+                }
                 invalidate();
             }
         }
@@ -1631,7 +1778,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
     float micAmplitude;
 
     public int getStyleHeight() {
-        return currentStyle == STYLE_INACTIVE_GROUP_CALL ? 48 : 36;
+        return (currentStyle == STYLE_INACTIVE_GROUP_CALL || currentStyle == STYLE_AUDIO_PLAYER) ? 48 : 36;
     }
 
     public boolean isCallTypeVisible() {
@@ -1717,7 +1864,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
                 String param;
                 String str;
                 ArrayList<LocationController.SharingLocationInfo> infos = new ArrayList<>();
-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                for (int a : UserConfig.getKnownActiveSlots()) {
                     infos.addAll(LocationController.getInstance(a).sharingLocationsUI);
                 }
                 if (infos.size() == 1) {
@@ -1979,59 +2126,97 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             if (MediaController.getInstance().isMessagePaused()) {
                 playPauseDrawable.setPause(false, !create);
                 playButton.setContentDescription(getString(R.string.AccActionPlay));
+                if (miniProgressPlayButton != null) {
+                    miniProgressPlayButton.setPaused(true, !create);
+                    miniProgressPlayButton.setContentDescription(getString(R.string.AccActionPlay));
+                }
             } else {
                 playPauseDrawable.setPause(true, !create);
                 playButton.setContentDescription(getString(R.string.AccActionPause));
+                if (miniProgressPlayButton != null) {
+                    miniProgressPlayButton.setPaused(false, !create);
+                    miniProgressPlayButton.setContentDescription(getString(R.string.AccActionPause));
+                }
             }
             if (lastMessageObject != messageObject || prevStyle != STYLE_AUDIO_PLAYER) {
                 lastMessageObject = messageObject;
-                SpannableStringBuilder stringBuilder;
+                updateMiniPlayerCover(messageObject);
+                final int sidePad = isSideMenued ? 30 : 0;
                 if (lastMessageObject.isVoice() || lastMessageObject.isRoundVideo()) {
                     isMusic = false;
+                    if (miniPrevButton != null) miniPrevButton.setVisibility(GONE);
+                    if (miniNextButton != null) miniNextButton.setVisibility(GONE);
+                    if (miniProgressPlayButton != null) {
+                        miniProgressPlayButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 72 + sidePad, 0));
+                    }
                     if (playbackSpeedButton != null) {
+                        playbackSpeedButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 36 + sidePad, 0));
                         playbackSpeedButton.setAlpha(1.0f);
                         playbackSpeedButton.setEnabled(true);
+                        playbackSpeedButton.setVisibility(VISIBLE);
                     }
-                    titleTextView.setPadding(0, 0, dp(44) + joinButtonWidth, 0);
-                    stringBuilder = new SpannableStringBuilder(String.format("%s %s", messageObject.getMusicAuthor(), messageObject.getMusicTitle()));
-
+                    titleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 20, Gravity.LEFT | Gravity.TOP, 54, 5, 112 + sidePad + joinButtonWidth, 0));
+                    subtitleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.LEFT | Gravity.TOP, 54, 24, 112 + sidePad + joinButtonWidth, 0));
                     for (int i = 0; i < 2; i++) {
                         TextView textView = i == 0 ? titleTextView.getTextView() : titleTextView.getNextTextView();
-                        if (textView == null) {
-                            continue;
+                        if (textView != null) {
+                            textView.setEllipsize(TextUtils.TruncateAt.END);
                         }
-                        textView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
                     }
-
                     updatePlaybackButton(false);
+                    String voiceTitle = messageObject.getMusicAuthor();
+                    String voiceSub = messageObject.getMusicTitle();
+                    titleTextView.setText(!TextUtils.isEmpty(voiceTitle) ? voiceTitle : getString(R.string.AttachAudio), !create && wasVisible && isMusic);
+                    subtitleTextView.setText(voiceSub != null ? voiceSub : "", !create && wasVisible && isMusic);
                 } else {
                     isMusic = true;
+                    if (miniPrevButton != null) {
+                        miniPrevButton.setVisibility(VISIBLE);
+                        miniPrevButton.setLayoutParams(LayoutHelper.createFrame(28, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 104 + sidePad, 0));
+                    }
+                    if (miniProgressPlayButton != null) {
+                        miniProgressPlayButton.setLayoutParams(LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 66 + sidePad, 0));
+                    }
+                    if (miniNextButton != null) {
+                        miniNextButton.setVisibility(VISIBLE);
+                        miniNextButton.setLayoutParams(LayoutHelper.createFrame(28, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 36 + sidePad, 0));
+                    }
+                    boolean showSpeed = playbackSpeedButton != null && messageObject.getDuration() >= 10 * 60;
                     if (playbackSpeedButton != null) {
-                        if (messageObject.getDuration() >= 10 * 60) {
+                        if (showSpeed) {
+                            playbackSpeedButton.setLayoutParams(LayoutHelper.createFrame(32, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 134 + sidePad, 0));
                             playbackSpeedButton.setAlpha(1.0f);
                             playbackSpeedButton.setEnabled(true);
-                            titleTextView.setPadding(0, 0, dp(44) + joinButtonWidth, 0);
+                            playbackSpeedButton.setVisibility(VISIBLE);
                             updatePlaybackButton(false);
                         } else {
                             playbackSpeedButton.setAlpha(0.0f);
                             playbackSpeedButton.setEnabled(false);
-                            titleTextView.setPadding(0, 0, joinButtonWidth, 0);
+                            playbackSpeedButton.setVisibility(GONE);
                         }
-                    } else {
-                        titleTextView.setPadding(0, 0, joinButtonWidth, 0);
                     }
-                    stringBuilder = new SpannableStringBuilder(String.format("%s - %s", messageObject.getMusicAuthor(), messageObject.getMusicTitle()));
+                    int textRight = (showSpeed ? 170 : 136) + sidePad + joinButtonWidth;
+                    titleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 20, Gravity.LEFT | Gravity.TOP, 54, 5, textRight, 0));
+                    subtitleTextView.setLayoutParams(LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.LEFT | Gravity.TOP, 54, 24, textRight, 0));
                     for (int i = 0; i < 2; i++) {
                         TextView textView = i == 0 ? titleTextView.getTextView() : titleTextView.getNextTextView();
-                        if (textView == null) {
-                            continue;
+                        if (textView != null) {
+                            textView.setEllipsize(TextUtils.TruncateAt.END);
                         }
-                        textView.setEllipsize(TextUtils.TruncateAt.END);
                     }
+                    String songTitle = messageObject.getMusicTitle();
+                    String songAuthor = messageObject.getMusicAuthor();
+                    if (TextUtils.isEmpty(songTitle)) {
+                        songTitle = getString(R.string.AudioUnknownTitle);
+                    }
+                    if (TextUtils.isEmpty(songAuthor)) {
+                        songAuthor = getString(R.string.AudioUnknownArtist);
+                    }
+                    titleTextView.setText(songTitle, !create && wasVisible && isMusic);
+                    subtitleTextView.setText(songAuthor, !create && wasVisible && isMusic);
                 }
-                TypefaceSpan span = new TypefaceSpan(AndroidUtilities.bold(), 0, getThemedColor(Theme.key_inappPlayerPerformer));
-                stringBuilder.setSpan(span, 0, messageObject.getMusicAuthor().length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-                titleTextView.setText(stringBuilder, !create && wasVisible && isMusic);
+            } else if (lastMessageObject != null) {
+                updateMiniPlayerCover(lastMessageObject);
             }
         }
     }
@@ -2684,16 +2869,8 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
         super.dispatchDraw(canvas);
 
         if (currentStyle == STYLE_AUDIO_PLAYER) {
-            MessageObject playingMessageObject = MediaController.getInstance().getPlayingMessageObject();
-            if (playingMessageObject != null) {
-                final float left = -dpf2(1);
-                final float right = getMeasuredWidth() + dpf2(1);
-                final float p = lerp(left, right, playingMessageObject.audioProgress);
-                final float bottom = getMeasuredHeight();
-                final float top = bottom - dpf2(2);
-
-                progressPaint.setColor(getThemedColor(Theme.key_telegram_color));
-                canvas.drawRoundRect(left, top, p, bottom, dpf2(1), dpf2(1), progressPaint);
+            if (miniProgressPlayButton != null && !MediaController.getInstance().isMessagePaused()) {
+                miniProgressPlayButton.invalidate();
             }
         }
         wasDraw = true;
@@ -2835,6 +3012,9 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             if (playButton != null) {
                 playButton.setTranslationX(leftMargin);
             }
+            if (miniPlayerThumbFrame != null) {
+                miniPlayerThumbFrame.setTranslationX(leftMargin);
+            }
             if (importingImageView != null) {
                 importingImageView.setTranslationX(leftMargin);
             }
@@ -2915,6 +3095,220 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
             groupCallMessageCounter--;
             if (groupCallMessageCounter == 0) {
                 callMessagesAnimator.replace(null, true);
+            }
+        }
+    }
+
+    private void updateMiniPlayerCover(MessageObject messageObject) {
+        if (miniPlayerCoverView == null || miniPlayerPlaceholder == null) {
+            return;
+        }
+        if (messageObject == null) {
+            miniPlayerCoverView.setImageDrawable(null);
+            miniPlayerPlaceholder.setVisibility(VISIBLE);
+            return;
+        }
+        final AudioInfo audioInfo = MediaController.getInstance().getAudioInfo();
+        if (audioInfo != null && audioInfo.getCover() != null) {
+            miniPlayerCoverView.setImageBitmap(audioInfo.getCover());
+            miniPlayerPlaceholder.setVisibility(INVISIBLE);
+            return;
+        }
+        final TLRPC.Document document = messageObject.getDocument();
+        ImageLocation thumbLoc = null;
+        if (document != null) {
+            TLRPC.PhotoSize thumb = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 120);
+            if (thumb instanceof TLRPC.TL_photoSize || thumb instanceof TLRPC.TL_photoSizeProgressive) {
+                thumbLoc = ImageLocation.getForDocument(thumb, document);
+            }
+        }
+        if (thumbLoc == null) {
+            String smallUrl = messageObject.getArtworkUrl(true);
+            if (!TextUtils.isEmpty(smallUrl)) {
+                thumbLoc = ImageLocation.getForPath(smallUrl);
+            }
+        }
+        String artworkUrl = messageObject.getArtworkUrl(false);
+        if (!TextUtils.isEmpty(artworkUrl)) {
+            miniPlayerCoverView.setImage(ImageLocation.getForPath(artworkUrl), "34_34", thumbLoc, "34_34", null, 0, 1, messageObject);
+        } else if (thumbLoc != null) {
+            miniPlayerCoverView.setImage(null, null, thumbLoc, "34_34", null, 0, 1, messageObject);
+        } else {
+            miniPlayerCoverView.setImageDrawable(null);
+            miniPlayerPlaceholder.setVisibility(VISIBLE);
+        }
+    }
+
+    private class MiniCoverPlaceholderView extends View {
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        MiniCoverPlaceholderView(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onDraw(@NonNull Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int accent = getThemedColor(Theme.key_inappPlayerPlayPause);
+            bgPaint.setColor(ColorUtils.setAlphaComponent(accent, 42));
+            rect.set(0, 0, w, h);
+            canvas.drawRoundRect(rect, dp(8), dp(8), bgPaint);
+
+            iconPaint.setColor(accent);
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float s = Math.min(w, h) * 0.25f;
+            canvas.drawCircle(cx - s * 0.42f, cy + s * 0.42f, s * 0.34f, iconPaint);
+            canvas.drawRect(cx - s * 0.16f, cy - s * 0.65f, cx - s * 0.02f, cy + s * 0.42f, iconPaint);
+            canvas.drawRect(cx - s * 0.16f, cy - s * 0.65f, cx + s * 0.52f, cy - s * 0.40f, iconPaint);
+        }
+    }
+
+    private class MiniSkipButton extends View {
+        private final boolean prev;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+
+        MiniSkipButton(Context context, boolean prev) {
+            super(context);
+            this.prev = prev;
+            setClickable(true);
+            setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_inappPlayerPlayPause) & 0x19ffffff, 1, dp(14)));
+        }
+
+        @Override
+        protected void onDraw(@NonNull Canvas canvas) {
+            int accent = getThemedColor(Theme.key_inappPlayerPlayPause);
+            paint.setColor(accent);
+            paint.setStyle(Paint.Style.FILL);
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.5f;
+            float s = dp(5.5f);
+            float dir = prev ? -1f : 1f;
+
+            float barX = cx + dir * s * 0.65f;
+            canvas.drawRoundRect(barX - dpf2(1.1f), cy - s * 0.85f, barX + dpf2(1.1f), cy + s * 0.85f, dpf2(1f), dpf2(1f), paint);
+
+            path.reset();
+            path.moveTo(cx + dir * s * 0.45f, cy);
+            path.lineTo(cx - dir * s * 0.72f, cy - s * 0.85f);
+            path.lineTo(cx - dir * s * 0.72f, cy + s * 0.85f);
+            path.close();
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    private class MiniProgressPlayButton extends FrameLayout {
+        private final PlayPauseDrawable iconDrawable;
+        private final ImageView iconView;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint activeArcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF ringRect = new RectF();
+        private boolean paused = true;
+        private int accentColor;
+        private float waveFactor = 0f;
+        private long lastFrameNs = 0L;
+
+        MiniProgressPlayButton(Context context) {
+            super(context);
+            setWillNotDraw(false);
+            setClickable(true);
+            trackPaint.setStyle(Paint.Style.STROKE);
+            trackPaint.setStrokeCap(Paint.Cap.ROUND);
+            trackPaint.setStrokeWidth(dpf2(2.1f));
+
+            activeArcPaint.setStyle(Paint.Style.STROKE);
+            activeArcPaint.setStrokeCap(Paint.Cap.ROUND);
+            activeArcPaint.setStrokeWidth(dpf2(2.3f));
+
+            iconView = new ImageView(context);
+            iconView.setScaleType(ImageView.ScaleType.CENTER);
+            iconDrawable = new PlayPauseDrawable(14);
+            iconView.setImageDrawable(iconDrawable);
+            addView(iconView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+            updateThemeColors();
+        }
+
+        void updateThemeColors() {
+            accentColor = getThemedColor(Theme.key_inappPlayerPlayPause);
+            iconView.setColorFilter(new PorterDuffColorFilter(accentColor, PorterDuff.Mode.SRC_IN));
+            setBackground(Theme.createSelectorDrawable(accentColor & 0x22ffffff, 1, dp(16)));
+            invalidate();
+        }
+
+        void setPaused(boolean paused, boolean animated) {
+            this.paused = paused;
+            iconDrawable.setPause(!paused, animated);
+            if (!animated) {
+                waveFactor = paused ? 0f : 1f;
+            }
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(@NonNull Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            int color = getThemedColor(Theme.key_inappPlayerPlayPause);
+            if (color != accentColor) {
+                accentColor = color;
+                iconView.setColorFilter(new PorterDuffColorFilter(accentColor, PorterDuff.Mode.SRC_IN));
+            }
+
+            MessageObject playing = MediaController.getInstance().getPlayingMessageObject();
+            float p = playing != null ? Math.max(0f, Math.min(1f, playing.audioProgress)) : 0f;
+            boolean activePlaying = !MediaController.getInstance().isMessagePaused() && !paused;
+
+            long nowNs = System.nanoTime();
+            float dt = lastFrameNs != 0L ? Math.min(0.05f, (nowNs - lastFrameNs) / 1_000_000_000f) : 0.016f;
+            lastFrameNs = nowNs;
+            float targetWave = activePlaying ? 1f : 0f;
+            if (Math.abs(waveFactor - targetWave) > 0.005f) {
+                float step = dt / 0.22f;
+                waveFactor = activePlaying ? Math.min(1f, waveFactor + step) : Math.max(0f, waveFactor - step);
+            } else {
+                waveFactor = targetWave;
+            }
+
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = Math.min(w, h) * 0.5f - dpf2(3.4f);
+
+            fillPaint.setColor(ColorUtils.setAlphaComponent(color, 34));
+            canvas.drawCircle(cx, cy, r - dpf2(1.4f), fillPaint);
+
+            ringRect.set(cx - r, cy - r, cx + r, cy + r);
+            trackPaint.setColor(ColorUtils.setAlphaComponent(color, 64));
+
+            float sweep = p > 0.004f ? (p * 360f) : (activePlaying ? 12f : 0f);
+            if (sweep <= 0.5f) {
+                canvas.drawCircle(cx, cy, r, trackPaint);
+            } else {
+                float gapDeg = 14f;
+                float trackSweep = 360f - sweep - gapDeg * 2f;
+                if (trackSweep > 2f) {
+                    canvas.drawArc(ringRect, -90f + sweep + gapDeg, trackSweep, false, trackPaint);
+                }
+                activeArcPaint.setColor(color);
+                if (waveFactor > 0.01f) {
+                    float phase = ((SystemClock.elapsedRealtime() % 2400L) / 2400f) * (float) (Math.PI * 2.0);
+                    org.telegram.ui.Components.lotus.LotusExpressiveEffects.drawWavyArc(
+                            canvas, ringRect, -90f, sweep, 8, dpf2(0.95f) * waveFactor, phase, activeArcPaint
+                    );
+                } else {
+                    canvas.drawArc(ringRect, -90f, sweep, false, activeArcPaint);
+                }
+            }
+
+            if (activePlaying || Math.abs(waveFactor - targetWave) > 0.005f) {
+                postInvalidateOnAnimation();
             }
         }
     }

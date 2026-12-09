@@ -99,6 +99,9 @@ import org.telegram.ui.Components.JoinCallAlert;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
+import org.telegram.utils.lotus.GhostController;
+import org.telegram.utils.lotus.SpyController;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
 import org.telegram.ui.Components.SwipeGestureSettingsView;
 import org.telegram.ui.Components.TranscribeButton;
@@ -400,6 +403,103 @@ public class MessagesController extends BaseController implements NotificationCe
     private int statusRequest;
     private int statusSettingState;
     private boolean offlineSent;
+    private volatile boolean lotusForceOfflineNeeded;
+    private volatile int lastLotusOfflineTime;
+
+    public void markLotusOfflineNeeded() {
+        lotusForceOfflineNeeded = true;
+        offlineSent = false;
+        statusSettingState = 0;
+    }
+
+    public void clearLotusForceOffline() {
+        ignoreSetOnline = false;
+        lotusForceOfflineNeeded = false;
+        offlineSent = false;
+        statusSettingState = 0;
+    }
+
+    public void markLotusPurgedMessagesDeleted(long dialogId, long channelId, ArrayList<Integer> msgIds) {
+        if (msgIds == null || msgIds.isEmpty()) {
+            return;
+        }
+        if (channelId == 0) {
+            for (int i = 0; i < msgIds.size(); i++) {
+                MessageObject obj = dialogMessagesByIds.get(msgIds.get(i));
+                if (obj != null) {
+                    obj.deleted = true;
+                }
+            }
+        }
+        if (dialogId != 0) {
+            markDialogMessageAsDeleted(dialogId, msgIds);
+        }
+        LongSparseArray<ArrayList<Integer>> notifDeleted = new LongSparseArray<>();
+        notifDeleted.put(channelId != 0 ? -channelId : 0L, msgIds);
+        getNotificationsController().removeDeletedMessagesFromNotifications(notifDeleted, false);
+        getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, msgIds, channelId, false);
+    }
+
+    public boolean isSelfOfflineForUi() {
+        return GhostController.getInstance().isDontSendOnline(currentAccount)
+                || ignoreSetOnline
+                || offlineSent
+                || lotusForceOfflineNeeded;
+    }
+
+    public int getLastLotusOfflineTime(int currentTime) {
+        if (lastLotusOfflineTime <= 0) {
+            int persisted = GhostController.getInstance().getPersistedLastOfflineTime(currentAccount);
+            if (persisted > 10_000) {
+                lastLotusOfflineTime = persisted;
+            }
+        }
+        if (lastLotusOfflineTime > 0 && lastLotusOfflineTime <= currentTime) {
+            return lastLotusOfflineTime;
+        }
+        return Math.max(1, currentTime - 1);
+    }
+
+    private void updateLastLotusOfflineTime(int timestamp) {
+        if (timestamp > 10_000) {
+            lastLotusOfflineTime = timestamp;
+            GhostController.getInstance().savePersistedLastOfflineTime(currentAccount, timestamp);
+        }
+    }
+
+    public void applySelfOfflineLocally() {
+        int now = getConnectionsManager().getCurrentTime();
+        long selfId = getUserConfig().getClientUserId();
+        TLRPC.User self = selfId != 0 ? getUser(selfId) : null;
+        if (lastLotusOfflineTime <= 0) {
+            int persisted = GhostController.getInstance().getPersistedLastOfflineTime(currentAccount);
+            if (persisted > 10_000 && persisted <= now) {
+                lastLotusOfflineTime = persisted;
+            } else if (self != null && self.status instanceof TLRPC.TL_userStatusOffline && self.status.expires > 10_000 && self.status.expires <= now) {
+                updateLastLotusOfflineTime(self.status.expires);
+            } else {
+                updateLastLotusOfflineTime(now > 1 ? now - 1 : 1);
+            }
+        } else if (lastLotusOfflineTime > now) {
+            updateLastLotusOfflineTime(now > 1 ? now - 1 : 1);
+        }
+        if (selfId != 0) {
+            boolean changed = onlinePrivacy.remove(selfId) != null;
+            int targetOfflineTime = getLastLotusOfflineTime(now);
+            if (self != null) {
+                if (!(self.status instanceof TLRPC.TL_userStatusOffline) || self.status.expires != targetOfflineTime) {
+                    TLRPC.TL_userStatusOffline offline = new TLRPC.TL_userStatusOffline();
+                    offline.expires = targetOfflineTime;
+                    self.status = offline;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                AndroidUtilities.runOnUIThread(() ->
+                        getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_STATUS));
+            }
+        }
+    }
     private String uploadingAvatar;
     private final LongSparseArray<ArrayList<MessageObject>> welcomeMessages = new LongSparseArray<>();
 
@@ -761,6 +861,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isPremiumUser(TLRPC.User currentUser) {
+        if (currentUser != null && currentUser.id == getUserConfig().getClientUserId() && SharedSettings.localPremium.get()) {
+            return true;
+        }
         return currentUser != null && currentUser.premium && !isSupportUser(currentUser);
     }
 
@@ -4573,6 +4676,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isChatNoForwards(TLRPC.Chat chat) {
+        if (org.telegram.utils.settings.SharedSettings.lotusBypassNoForwards.get()) {
+            return false;
+        }
         if (chat == null) {
             return false;
         }
@@ -4598,6 +4704,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean isUserNoForwards(TLRPC.UserFull userFull) {
+        if (org.telegram.utils.settings.SharedSettings.lotusBypassNoForwards.get()) {
+            return false;
+        }
         if (userFull == null) {
             return false;
         }
@@ -4793,11 +4902,18 @@ public class MessagesController extends BaseController implements NotificationCe
             }
         } else {
             if (!fromCache) {
-                users.put(user.id, user);
                 if (user.id == getUserConfig().getClientUserId()) {
+                    if (user.status instanceof TLRPC.TL_userStatusOffline && user.status.expires > 10_000) {
+                        updateLastLotusOfflineTime(user.status.expires);
+                    } else if (isSelfOfflineForUi() && (user.status == null || user.status instanceof TLRPC.TL_userStatusOnline || user.status.expires > getConnectionsManager().getCurrentTime())) {
+                        TLRPC.TL_userStatusOffline offline = new TLRPC.TL_userStatusOffline();
+                        offline.expires = getLastLotusOfflineTime(getConnectionsManager().getCurrentTime());
+                        user.status = offline;
+                    }
                     getUserConfig().setCurrentUser(user);
                     getUserConfig().saveConfig(true);
                 }
+                users.put(user.id, user);
                 getUserNameResolver().update(oldUser, user);
                 if (user.bot) {
                     checkBotInfoVersion(user);
@@ -7406,6 +7522,9 @@ public class MessagesController extends BaseController implements NotificationCe
             } else if (welcomeMessages) {
                 getMessagesStorage().markMessagesAsDeleted(dialogId, messages, true, false, ChatActivity.MODE_WELCOME_MESSAGES, topicId);
             } else {
+                if (!cacheOnly) {
+                    SpyController.getInstance().recordSelfDeleted(currentAccount, dialogId, messages);
+                }
                 if (channelId == 0) {
                     for (int a = 0; a < messages.size(); a++) {
                         Integer id = messages.get(a);
@@ -8585,48 +8704,77 @@ public class MessagesController extends BaseController implements NotificationCe
         checkReadTasks();
 
         if (getUserConfig().isClientActivated()) {
-            if (!ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
-                if (ApplicationLoader.mainInterfacePausedStageQueueTime != 0 && Math.abs(ApplicationLoader.mainInterfacePausedStageQueueTime - System.currentTimeMillis()) > 1000) {
-                    if (statusSettingState != 1 && (lastStatusUpdateTime == 0 || Math.abs(System.currentTimeMillis() - lastStatusUpdateTime) >= 55000 || offlineSent)) {
-                        statusSettingState = 1;
-
-                        if (statusRequest != 0) {
-                            getConnectionsManager().cancelRequest(statusRequest, true);
-                        }
-
-                        TL_account.updateStatus req = new TL_account.updateStatus();
-                        req.offline = false;
-                        statusRequest = getConnectionsManager().sendRequest(req, (response, error) -> {
-                            if (error == null) {
-                                lastStatusUpdateTime = System.currentTimeMillis();
-                                offlineSent = false;
-                                statusSettingState = 0;
-                            } else {
-                                if (lastStatusUpdateTime != 0) {
-                                    lastStatusUpdateTime += 5000;
-                                }
+            if (GhostController.getInstance().isDontSendOnline(currentAccount)) {
+                ignoreSetOnline = true;
+                applySelfOfflineLocally();
+                if (lotusForceOfflineNeeded || (statusSettingState != 2 && !offlineSent)) {
+                    lotusForceOfflineNeeded = false;
+                    statusSettingState = 2;
+                    if (statusRequest != 0) {
+                        getConnectionsManager().cancelRequest(statusRequest, true);
+                    }
+                    TL_account.updateStatus req = new TL_account.updateStatus();
+                    req.offline = true;
+                    statusRequest = getConnectionsManager().sendRequest(req, (response, error) -> {
+                        if (error == null) {
+                            offlineSent = true;
+                            statusSettingState = 0;
+                            if (lastLotusOfflineTime <= 0 || !GhostController.getInstance().isDontSendOnline(currentAccount)) {
+                                updateLastLotusOfflineTime(Math.max(1, getConnectionsManager().getCurrentTime() - 1));
                             }
-                            statusRequest = 0;
-                        });
-                    }
+                            applySelfOfflineLocally();
+                        }
+                        statusRequest = 0;
+                    });
                 }
-            } else if (statusSettingState != 2 && !offlineSent && Math.abs(System.currentTimeMillis() - getConnectionsManager().getPauseTime()) >= 2000) {
-                statusSettingState = 2;
-                if (statusRequest != 0) {
-                    getConnectionsManager().cancelRequest(statusRequest, true);
+            } else {
+                if (ignoreSetOnline && VoIPService.getSharedInstance() == null && !ApplicationLoader.mainInterfacePaused && ApplicationLoader.isScreenOn) {
+                    ignoreSetOnline = false;
                 }
-                TL_account.updateStatus req = new TL_account.updateStatus();
-                req.offline = true;
-                statusRequest = getConnectionsManager().sendRequest(req, (response, error) -> {
-                    if (error == null) {
-                        offlineSent = true;
-                    } else {
-                        if (lastStatusUpdateTime != 0) {
-                            lastStatusUpdateTime += 5000;
+                if (!ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
+                    if (ApplicationLoader.mainInterfacePausedStageQueueTime != 0 && Math.abs(ApplicationLoader.mainInterfacePausedStageQueueTime - System.currentTimeMillis()) > 1000) {
+                        if (statusSettingState != 1 && (lastStatusUpdateTime == 0 || Math.abs(System.currentTimeMillis() - lastStatusUpdateTime) >= 55000 || offlineSent)) {
+                            statusSettingState = 1;
+
+                            if (statusRequest != 0) {
+                                getConnectionsManager().cancelRequest(statusRequest, true);
+                            }
+
+                            TL_account.updateStatus req = new TL_account.updateStatus();
+                            req.offline = false;
+                            statusRequest = getConnectionsManager().sendRequest(req, (response, error) -> {
+                                if (error == null) {
+                                    lastStatusUpdateTime = System.currentTimeMillis();
+                                    offlineSent = false;
+                                    lastLotusOfflineTime = 0;
+                                    statusSettingState = 0;
+                                } else {
+                                    if (lastStatusUpdateTime != 0) {
+                                        lastStatusUpdateTime += 5000;
+                                    }
+                                }
+                                statusRequest = 0;
+                            });
                         }
                     }
-                    statusRequest = 0;
-                });
+                } else if (statusSettingState != 2 && !offlineSent && Math.abs(System.currentTimeMillis() - getConnectionsManager().getPauseTime()) >= 2000) {
+                    statusSettingState = 2;
+                    if (statusRequest != 0) {
+                        getConnectionsManager().cancelRequest(statusRequest, true);
+                    }
+                    TL_account.updateStatus req = new TL_account.updateStatus();
+                    req.offline = true;
+                    statusRequest = getConnectionsManager().sendRequest(req, (response, error) -> {
+                        if (error == null) {
+                            offlineSent = true;
+                        } else {
+                            if (lastStatusUpdateTime != 0) {
+                                lastStatusUpdateTime += 5000;
+                            }
+                        }
+                        statusRequest = 0;
+                    });
+                }
             }
 
             if (updatesQueueChannels.size() != 0) {
@@ -9456,6 +9604,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {
+        if (GhostController.getInstance().isDontSendTyping(currentAccount)) {
+            return false;
+        }
         if (action < 0 || action >= sendingTypings.length || dialogId == 0) {
             return false;
         }
@@ -12502,6 +12653,8 @@ public class MessagesController extends BaseController implements NotificationCe
         if (messageObject.scheduled) {
             return;
         }
+        final boolean blockServerRead = GhostController.getInstance().isDontReadMessages(currentAccount)
+                && !GhostController.getInstance().isReadTemporarilyAllowed(messageObject.getDialogId());
         ArrayList<Integer> arrayList = new ArrayList<>();
         if (messageObject.messageOwner.mentioned) {
             getMessagesStorage().markMentionMessageAsRead(-messageObject.messageOwner.peer_id.channel_id, messageObject.getId(), messageObject.getDialogId());
@@ -12510,6 +12663,9 @@ public class MessagesController extends BaseController implements NotificationCe
         long dialogId = messageObject.getDialogId();
         getMessagesStorage().markMessagesContentAsRead(dialogId, arrayList, 0, 0);
         getNotificationCenter().postNotificationName(NotificationCenter.messagesReadContent, dialogId, arrayList);
+        if (blockServerRead) {
+            return;
+        }
         if (messageObject.getId() < 0) {
             markMessageAsRead(messageObject.getDialogId(), messageObject.messageOwner.random_id, Integer.MIN_VALUE);
         } else {
@@ -12575,6 +12731,9 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void doDeleteShowOnceTask(long taskId, long dialogId, int mid) {
         getMessagesStorage().removePendingTask(taskId);
+        if (org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get()) {
+            return;
+        }
         ArrayList<Integer> mids = new ArrayList<>();
         mids.add(mid);
         getMessagesStorage().emptyMessagesMedia(dialogId, mids);
@@ -12586,6 +12745,9 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void markMessageAsRead2(long dialogId, int mid, TLRPC.InputChannel inputChannel, int ttl, long taskId, boolean createDeleteTask) {
         if (mid == 0 || ttl < 0) {
+            return;
+        }
+        if (GhostController.getInstance().isDontReadMessages(currentAccount) && !GhostController.getInstance().isReadTemporarilyAllowed(dialogId)) {
             return;
         }
         if (DialogObject.isChatDialog(dialogId) && inputChannel == null) {
@@ -12645,6 +12807,9 @@ public class MessagesController extends BaseController implements NotificationCe
         if (randomId == 0 || dialogId == 0 || ttl <= 0 && ttl != Integer.MIN_VALUE) {
             return;
         }
+        if (GhostController.getInstance().isDontReadMessages(currentAccount) && !GhostController.getInstance().isReadTemporarilyAllowed(dialogId)) {
+            return;
+        }
         if (!DialogObject.isEncryptedDialog(dialogId)) {
             return;
         }
@@ -12662,6 +12827,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     private void completeReadTask(ReadTask task) {
+        if (GhostController.getInstance().isDontReadMessages(currentAccount) && !GhostController.getInstance().isReadTemporarilyAllowed(task.dialogId)) {
+            return;
+        }
         if (task.replyId != 0 && task.monoForumPeerId == 0) {
             TLRPC.TL_messages_readDiscussion req = new TLRPC.TL_messages_readDiscussion();
             req.msg_id = (int) task.replyId;
@@ -12767,7 +12935,12 @@ public class MessagesController extends BaseController implements NotificationCe
         if (DialogObject.isEncryptedDialog(dialogId) || dialogId == getUserConfig().getClientUserId()) {
             return;
         }
+        final boolean blockServerRead = GhostController.getInstance().isDontReadMessages(currentAccount)
+                && !GhostController.getInstance().isReadTemporarilyAllowed(dialogId);
         getMessagesStorage().resetMentionsCount(dialogId, topicId, 0);
+        if (blockServerRead) {
+            return;
+        }
         TLRPC.TL_messages_readMentions req = new TLRPC.TL_messages_readMentions();
         req.peer = getInputPeer(dialogId);
         if (topicId != 0) {
@@ -12778,6 +12951,8 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markDialogAsRead(long dialogId, int maxPositiveId, int maxNegativeId, int maxDate, boolean popup, long threadId, int countDiff, boolean readNow, int scheduledCount) {
+        final boolean blockServerRead = GhostController.getInstance().isDontReadMessages(currentAccount)
+                && !GhostController.getInstance().isReadTemporarilyAllowed(dialogId);
         boolean createReadTask;
 
         if (threadId != 0) {
@@ -12894,7 +13069,7 @@ public class MessagesController extends BaseController implements NotificationCe
             monoForumPeerId = 0;
         }
 
-        if (createReadTask) {
+        if (createReadTask && !blockServerRead) {
             Utilities.stageQueue.postRunnable(() -> {
                 ReadTask currentReadTask;
                 if (threadId != 0) {
@@ -16832,6 +17007,11 @@ public class MessagesController extends BaseController implements NotificationCe
                         messages.put(message.dialog_id, arr);
                     }
                     arr.add(obj);
+                    SpyController.getInstance().onIncomingMessageForSpy(currentAccount, obj, chat);
+                    if (org.telegram.utils.lotus.plugins.LotusPluginEngine.hasReceiveHooks()) {
+                        org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().dispatchReceiveMessage(currentAccount, obj);
+                        org.telegram.utils.lotus.LotusTranslatorController.getInstance().maybeAutoTranslateIncoming(currentAccount, obj);
+                    }
                     if ((!obj.isOut() || obj.messageOwner.from_scheduled) && obj.isUnread() && (chat == null || !ChatObject.isNotInChat(chat) && !chat.min)) {
                         if (pushMessages == null) {
                             pushMessages = new ArrayList<>();
@@ -16949,6 +17129,12 @@ public class MessagesController extends BaseController implements NotificationCe
                     value = getMessagesStorage().getDialogReadMax(false, dialogId);
                 }
                 dialogs_read_inbox_max.put(dialogId, Math.max(value, update.max_id));
+                if (update.still_unread_count >= 0) {
+                    if (stillUnreadMessagesCount == null) {
+                        stillUnreadMessagesCount = new LongSparseIntArray();
+                    }
+                    stillUnreadMessagesCount.put(dialogId, update.still_unread_count);
+                }
             } else if (baseUpdate instanceof TL_update.TL_updateReadHistoryOutbox) {
                 TL_update.TL_updateReadHistoryOutbox update = (TL_update.TL_updateReadHistoryOutbox) baseUpdate;
                 long dialogId;
@@ -16972,6 +17158,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     value = getMessagesStorage().getDialogReadMax(true, dialogId);
                 }
                 dialogs_read_outbox_max.put(dialogId, Math.max(value, update.max_id));
+                SpyController.getInstance().recordReadDate(currentAccount, dialogId, update.max_id, date);
             } else if (baseUpdate instanceof TL_update.TL_updateDeleteMessages) {
                 TL_update.TL_updateDeleteMessages update = (TL_update.TL_updateDeleteMessages) baseUpdate;
                 if (deletedMessages == null) {
@@ -17499,6 +17686,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     value = getMessagesStorage().getDialogReadMax(true, dialogId);
                 }
                 dialogs_read_outbox_max.put(dialogId, Math.max(value, update.max_id));
+                SpyController.getInstance().recordReadDate(currentAccount, dialogId, update.max_id, date);
             } else if (baseUpdate instanceof TL_update.TL_updateDeleteChannelMessages) {
                 TL_update.TL_updateDeleteChannelMessages update = (TL_update.TL_updateDeleteChannelMessages) baseUpdate;
                 if (BuildVars.LOGS_ENABLED) {
@@ -18010,11 +18198,13 @@ public class MessagesController extends BaseController implements NotificationCe
         if (editingMessages != null) {
             for (int b = 0, size = editingMessages.size(); b < size; b++) {
                 TLRPC.TL_messages_messages messagesRes = new TLRPC.TL_messages_messages();
+                long editDialogId = editingMessages.keyAt(b);
                 ArrayList<MessageObject> messageObjects = editingMessages.valueAt(b);
                 for (int a = 0, size2 = messageObjects.size(); a < size2; a++) {
                     messagesRes.messages.add(messageObjects.get(a).messageOwner);
                 }
-                getMessagesStorage().putMessages(messagesRes, editingMessages.keyAt(b), -2, 0, false, 0, 0);
+                getMessagesStorage().lotusSaveOldMessagesForEditSpy(editDialogId, messageObjects);
+                getMessagesStorage().putMessages(messagesRes, editDialogId, -2, 0, false, 0, 0);
             }
             LongSparseArray<ArrayList<MessageObject>> editingMessagesFinal = editingMessages;
             getMessagesStorage().getStorageQueue().postRunnable(() -> AndroidUtilities.runOnUIThread(() -> {
@@ -18118,6 +18308,14 @@ public class MessagesController extends BaseController implements NotificationCe
                         dbUsersStatus.add(toDbUser);
                         if (update.user_id == getUserConfig().getClientUserId()) {
                             getNotificationsController().setLastOnlineFromOtherDevice(update.status.expires);
+                            if (update.status instanceof TLRPC.TL_userStatusOffline) {
+                                updateLastLotusOfflineTime(update.status.expires);
+                            } else if (GhostController.getInstance().isDontSendOnline(currentAccount) || GhostController.getInstance().isAutoOffline(currentAccount)) {
+                                applySelfOfflineLocally();
+                                GhostController.getInstance().forceOfflineSoon(currentAccount);
+                            }
+                        } else {
+                            SpyController.getInstance().recordLastSeen(currentAccount, update.user_id, update.status);
                         }
                     } else if (baseUpdate instanceof TL_update.TL_updateMonoForumNoPaidException) {
                         TL_update.TL_updateMonoForumNoPaidException update = (TL_update.TL_updateMonoForumNoPaidException) baseUpdate;
@@ -19310,11 +19508,70 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
             }
             if (deletedMessagesFinal != null) {
+                boolean saveDeleted = SpyController.getInstance().isSaveDeletedMessages();
                 for (int a = 0, size = deletedMessagesFinal.size(); a < size; a++) {
                     long dialogId = deletedMessagesFinal.keyAt(a);
                     ArrayList<Integer> arrayList = deletedMessagesFinal.valueAt(a);
                     if (arrayList == null) {
                         continue;
+                    }
+                    if (saveDeleted) {
+                        if (dialogId == 0) {
+                            ArrayList<Integer> passThrough = new ArrayList<>();
+                            boolean markedAny = false;
+                            for (int b = 0, size2 = arrayList.size(); b < size2; b++) {
+                                Integer id = arrayList.get(b);
+                                MessageObject obj = dialogMessagesByIds.get(id);
+                                long objDialogId = obj != null ? obj.getDialogId() : 0L;
+                                if (SpyController.getInstance().isRecentlySelfDeleted(currentAccount, objDialogId, id)
+                                        || (objDialogId != 0 && SpyController.getInstance().isDialogExcluded(objDialogId))) {
+                                    passThrough.add(id);
+                                    if (obj != null) {
+                                        obj.deleted = true;
+                                    }
+                                } else if (objDialogId != 0) {
+                                    SpyController.getInstance().markMessagesDeleted(currentAccount, objDialogId, java.util.Collections.singletonList(id));
+                                    markedAny = true;
+                                } else if (SpyController.getInstance().markTransientDeletedInMemory(currentAccount, id)) {
+                                    markedAny = true;
+                                }
+                            }
+                            if (!passThrough.isEmpty()) {
+                                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, passThrough, 0L, false);
+                            }
+                            if (markedAny) {
+                                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMessagesMarkedDeleted);
+                            }
+                            continue;
+                        } else if (!SpyController.getInstance().isDialogExcluded(dialogId)) {
+                            ArrayList<Integer> passThrough = new ArrayList<>();
+                            ArrayList<Integer> toMark = new ArrayList<>();
+                            for (int b = 0, size2 = arrayList.size(); b < size2; b++) {
+                                Integer id = arrayList.get(b);
+                                if (SpyController.getInstance().isRecentlySelfDeleted(currentAccount, dialogId, id)) {
+                                    passThrough.add(id);
+                                } else {
+                                    toMark.add(id);
+                                }
+                            }
+                            if (!toMark.isEmpty()) {
+                                SpyController.getInstance().markMessagesDeleted(currentAccount, dialogId, toMark);
+                                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMessagesMarkedDeleted);
+                            }
+                            if (!passThrough.isEmpty()) {
+                                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, passThrough, -dialogId, false);
+                                ArrayList<MessageObject> objs = dialogMessage.get(dialogId);
+                                if (objs != null) {
+                                    for (int i = 0; i < objs.size(); ++i) {
+                                        MessageObject obj = objs.get(i);
+                                        if (obj != null && passThrough.contains(obj.getId())) {
+                                            obj.deleted = true;
+                                        }
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                     }
                     getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, arrayList, -dialogId, false);
                     if (dialogId == 0) {
@@ -19434,8 +19691,11 @@ public class MessagesController extends BaseController implements NotificationCe
                 long key = deletedMessages.keyAt(a);
                 ArrayList<Integer> arrayList = deletedMessages.valueAt(a);
                 getMessagesStorage().getStorageQueue().postRunnable(() -> {
-                    ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, arrayList, false, true, 0, 0);
-                    getMessagesStorage().updateDialogsWithDeletedMessages(key, -key, arrayList, dialogIds);
+                    ArrayList<Integer> filtered = getMessagesStorage().lotusInterceptDeletedMessagesForSpy(key, arrayList);
+                    if (filtered != null && !filtered.isEmpty()) {
+                        ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, filtered, false, true, 0, 0);
+                        getMessagesStorage().updateDialogsWithDeletedMessages(key, -key, filtered, dialogIds);
+                    }
                 });
             }
         }
@@ -19797,7 +20057,9 @@ public class MessagesController extends BaseController implements NotificationCe
             }
         }
         getConnectionsManager().sendRequest(req, (response, error) -> {
-
+            if (GhostController.getInstance().isDontSendOnline(currentAccount) || GhostController.getInstance().isAutoOffline(currentAccount)) {
+                GhostController.getInstance().forceOfflineSoon(currentAccount);
+            }
         });
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
     }
@@ -19827,11 +20089,18 @@ public class MessagesController extends BaseController implements NotificationCe
                 req.flags |= 1;
             }
         }
-        getConnectionsManager().sendRequest(req, (response, error) -> {});
+        getConnectionsManager().sendRequest(req, (response, error) -> {
+            if (GhostController.getInstance().isDontSendOnline(currentAccount) || GhostController.getInstance().isAutoOffline(currentAccount)) {
+                GhostController.getInstance().forceOfflineSoon(currentAccount);
+            }
+        });
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
     }
 
     public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {
+        if (SharedSettings.disableAds.get()) {
+            return null;
+        }
         SponsoredMessagesInfo info = sponsoredMessages.get(dialogId);
         if (info != null && (info.loading || Math.abs(SystemClock.elapsedRealtime() - info.loadTime) <= 5 * 60 * 1000)) {
             return info;
@@ -21996,6 +22265,9 @@ public class MessagesController extends BaseController implements NotificationCe
 
     /** The news_feed app config: the News main tab offered to this user (else Contacts, and the optional Calls tab, as before it). */
     public boolean newsFeedAllowed() {
+        if (org.telegram.utils.settings.SharedSettings.hideNewsTab.get()) {
+            return false;
+        }
         final String v = config.newsFeed.get();
         if (v == null) return false;
         switch (v) {

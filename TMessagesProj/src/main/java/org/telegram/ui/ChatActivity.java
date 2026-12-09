@@ -241,6 +241,9 @@ import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.ActionBar.theme.ThemeKey;
+import org.telegram.utils.lotus.FilterController;
+import org.telegram.utils.lotus.SpyController;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.ui.Adapters.FiltersView;
 import org.telegram.ui.Adapters.MentionsAdapter;
 import org.telegram.ui.Adapters.MessagesSearchAdapter;
@@ -1302,6 +1305,24 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_SEND_MONEY = 117;
     public final static int OPTION_STOP_LIVE_LOCATION = 118;
     public final static int OPTION_GIFT_ONCHAIN_OFFER_DECLINE = 119;
+    public final static int OPTION_LOTUS_EDIT_HISTORY = 120;
+    public final static int OPTION_LOTUS_READ_DATE = 121;
+    public final static int OPTION_LOTUS_SHADOWBAN = 122;
+    public final static int OPTION_LOTUS_MARK_READ = 123;
+    public final static int OPTION_LOTUS_WHISPER = 124;
+    public final static int OPTION_LOTUS_SAVE_TTL = 125;
+    public final static int OPTION_LOTUS_PLUGIN_BASE = 10000;
+    private final static int OPTION_LOTUS_CHAT_MENU_BASE = 10200;
+    private final static int chat_menu_lotus_button = 10199;
+    private final static int chat_menu_lotus_export = 10198;
+    private final static int chat_menu_lotus_jump_first = 10197;
+    private final static int chat_menu_lotus_stats = 10196;
+    private final static int chat_menu_lotus_note = 10195;
+    private final static int chat_menu_lotus_autoburn = 10194;
+    private java.util.List<org.telegram.utils.lotus.plugins.LotusPluginModels.MenuActionItem> lotusPluginMenuActions;
+    private java.util.List<org.telegram.utils.lotus.plugins.LotusPluginModels.DynamicMenuItem> lotusChatMenuItems;
+    private java.util.List<org.telegram.utils.lotus.plugins.LotusPluginModels.DynamicMenuItem> lotusChatButtons;
+    private ActionBarMenuItem lotusChatButtonItem;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -1990,7 +2011,17 @@ public class ChatActivity extends BaseFragment implements
             } else {
                 return false;
             }
-            return messageObject != null && !messageObject.isDateObject && !messageObject.isSending() && messageObject.canSetReaction() && !messageObject.isEditing() && !actionBar.isActionModeShowed() && !isSecretChat() && !isInScheduleMode() && !messageObject.isSponsored();
+            final SharedSettings.DoubleTapAction doubleTapAction = messageObject != null && messageObject.isOutOwner()
+                    ? SharedSettings.doubleTapOutgoingAction.get()
+                    : SharedSettings.doubleTapIncomingAction.get();
+            if (doubleTapAction == SharedSettings.DoubleTapAction.NONE) {
+                return false;
+            }
+            boolean baseAllowed = messageObject != null && !messageObject.isDateObject && !messageObject.isSending() && !messageObject.isEditing() && !actionBar.isActionModeShowed() && !isSecretChat() && !isInScheduleMode() && !messageObject.isSponsored();
+            if (doubleTapAction == SharedSettings.DoubleTapAction.REACTION) {
+                return baseAllowed && messageObject.canSetReaction();
+            }
+            return baseAllowed;
         }
 
         @Override
@@ -2009,7 +2040,39 @@ public class ChatActivity extends BaseFragment implements
             } else {
                 return;
             }
-            if (messageObject.isSecret() || !messageObject.canSetReaction() || messageObject.isExpiredStory() || messageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
+            if (messageObject.isSecret() || messageObject.isExpiredStory() || messageObject.type == MessageObject.TYPE_JOINED_CHANNEL) {
+                return;
+            }
+            final SharedSettings.DoubleTapAction doubleTapAction = messageObject.isOutOwner()
+                    ? SharedSettings.doubleTapOutgoingAction.get()
+                    : SharedSettings.doubleTapIncomingAction.get();
+            if (doubleTapAction == SharedSettings.DoubleTapAction.NONE) {
+                return;
+            }
+            if (doubleTapAction != SharedSettings.DoubleTapAction.REACTION) {
+                MessageObject.GroupedMessages group = view instanceof ChatMessageCell ? ((ChatMessageCell) view).getCurrentMessagesGroup() : null;
+                int optToRun = -1;
+                if (doubleTapAction == SharedSettings.DoubleTapAction.REPLY && !messageObject.isWelcomeMessage() && !isInsideContainer && chatMode != MODE_WELCOME_MESSAGES) {
+                    optToRun = OPTION_REPLY;
+                } else if (doubleTapAction == SharedSettings.DoubleTapAction.COPY && !isPeerNoForwards() && (messageObject.messageOwner == null || !messageObject.messageOwner.noforwards)) {
+                    optToRun = OPTION_COPY;
+                } else if (doubleTapAction == SharedSettings.DoubleTapAction.FORWARD && !isPeerNoForwards() && (messageObject.messageOwner == null || !messageObject.messageOwner.noforwards)) {
+                    optToRun = OPTION_FORWARD;
+                } else if (doubleTapAction == SharedSettings.DoubleTapAction.EDIT && messageObject.canEditMessage(currentChat) && messageObject.type != MessageObject.TYPE_POLL) {
+                    optToRun = OPTION_EDIT;
+                } else if (doubleTapAction == SharedSettings.DoubleTapAction.DELETE && messageObject.canDeleteMessage(chatMode == MODE_SCHEDULED, currentChat)) {
+                    optToRun = OPTION_DELETE;
+                }
+                if (optToRun != -1) {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    selectedObject = messageObject;
+                    selectedObjectGroup = group;
+                    selectedObjectToEditCaption = null;
+                    processSelectedOption(optToRun);
+                }
+                return;
+            }
+            if (!messageObject.canSetReaction()) {
                 return;
             }
             if (!(currentChat == null || ChatObject.isChannelAndNotMegaGroup(currentChat) || ChatObject.canUserDoAction(currentChat, ChatObject.ACTION_SEND_REACTIONS))) {
@@ -2974,6 +3037,9 @@ public class ChatActivity extends BaseFragment implements
             .add(NotificationCenter.voiceTranscriptionUpdate)
             .add(NotificationCenter.animatedEmojiDocumentLoaded)
             .add(NotificationCenter.replaceMessagesObjects)
+            .addGlobal(NotificationCenter.lotusMessagesMarkedDeleted)
+            .addGlobal(NotificationCenter.lotusFiltersUpdated)
+            .addGlobal(NotificationCenter.lotusBadgesUpdated)
             .add(NotificationCenter.notificationsSettingsUpdated)
             .add(NotificationCenter.replyMessagesDidLoad)
             .add(NotificationCenter.didReceivedWebpages)
@@ -4137,6 +4203,35 @@ public class ChatActivity extends BaseFragment implements
                     dumpCanvas();
                 } else if (id == 889) {
                     sendDebugRichMessage();
+                } else if (id == chat_menu_lotus_button) {
+                    java.util.List<org.telegram.utils.lotus.plugins.LotusPluginModels.DynamicMenuItem> btns =
+                            org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().getDynamicMenuItems(
+                                    org.telegram.utils.lotus.plugins.LotusPluginModels.MENU_CHAT_BUTTON);
+                    if (btns.size() == 1) {
+                        invokeLotusChatDynamicItem(btns.get(0));
+                    } else if (btns.size() > 1 && lotusChatButtonItem != null) {
+                        ItemOptions opts = ItemOptions.makeOptions(ChatActivity.this, lotusChatButtonItem);
+                        for (int bi = 0; bi < btns.size(); bi++) {
+                            final org.telegram.utils.lotus.plugins.LotusPluginModels.DynamicMenuItem btnItem = btns.get(bi);
+                            opts.add(btnItem.iconRes, btnItem.text, () -> invokeLotusChatDynamicItem(btnItem));
+                        }
+                        opts.show();
+                    }
+                } else if (id == chat_menu_lotus_export) {
+                    org.telegram.utils.lotus.LotusChatExportHelper.showExportDialog(ChatActivity.this, currentAccount, dialog_id, getLotusChatTitle());
+                } else if (id == chat_menu_lotus_jump_first) {
+                    scrollToMessageId(1, 0, true, 0, true, 0);
+                } else if (id == chat_menu_lotus_stats) {
+                    org.telegram.utils.lotus.LotusChatToolsHelper.showChatStatsDialog(ChatActivity.this, currentAccount, dialog_id, getLotusChatTitle());
+                } else if (id == chat_menu_lotus_note) {
+                    org.telegram.utils.lotus.LotusChatToolsHelper.showContactNoteDialog(ChatActivity.this, dialog_id, getLotusChatTitle());
+                } else if (id == chat_menu_lotus_autoburn) {
+                    org.telegram.utils.lotus.LotusChatToolsHelper.showAutoBurnPickerDialog(ChatActivity.this);
+                } else if (id >= OPTION_LOTUS_CHAT_MENU_BASE && lotusChatMenuItems != null) {
+                    int idx = id - OPTION_LOTUS_CHAT_MENU_BASE;
+                    if (idx >= 0 && idx < lotusChatMenuItems.size()) {
+                        invokeLotusChatDynamicItem(lotusChatMenuItems.get(idx));
+                    }
                 }
             }
         });
@@ -4578,6 +4673,82 @@ public class ChatActivity extends BaseFragment implements
             closeTopicItem = headerItem.lazilyAddSubItem(topic_close, R.drawable.msg_topic_close, LocaleController.getString(R.string.CloseTopic));
             closeTopicItem.setVisibility(currentChat != null && ChatObject.canManageTopic(currentAccount, currentChat, forumTopic) && forumTopic != null && !forumTopic.closed ? View.VISIBLE : View.GONE);
         }
+        if (headerItem != null && !inPreviewMode) {
+            if (org.telegram.utils.lotus.plugins.LotusPluginEngine.hasChatMenuItems()) {
+                lotusChatMenuItems = org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().getDynamicMenuItems(
+                        org.telegram.utils.lotus.plugins.LotusPluginModels.MENU_CHAT);
+            } else {
+                lotusChatMenuItems = null;
+            }
+            headerItem.lazilyAddColoredGap();
+            ActionBarMenuItem.Item lotusMenuItem = headerItem.lazilyAddSwipeBackItem(
+                    R.drawable.ic_lotus_plugins,
+                    null,
+                    LocaleController.getString(R.string.LotusBrandName),
+                    () -> {
+                        ActionBarPopupWindow.ActionBarPopupWindowLayout subLayout = new ActionBarPopupWindow.ActionBarPopupWindowLayout(context, R.drawable.popup_fixed_alert2, getResourceProvider(), 0);
+                        subLayout.setFitItems(true);
+
+                        ActionBarMenuSubItem backSub = ActionBarMenuItem.addItem(subLayout, R.drawable.msg_arrow_back, LocaleController.getString(R.string.Back), false, getResourceProvider());
+                        backSub.setOnClickListener(v -> {
+                            if (headerItem.getPopupLayout() != null && headerItem.getPopupLayout().getSwipeBack() != null) {
+                                headerItem.getPopupLayout().getSwipeBack().closeForeground();
+                            }
+                        });
+                        subLayout.addView(new ActionBarPopupWindow.GapView(context, getResourceProvider()), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
+
+                        ActionBarMenuSubItem jumpItem = ActionBarMenuItem.addItem(subLayout, R.drawable.msg_openin, LocaleController.getString(R.string.LotusJumpFirstMessage), false, getResourceProvider());
+                        jumpItem.setOnClickListener(v -> {
+                            headerItem.toggleSubMenu();
+                            scrollToMessageId(1, 0, true, 0, true, 0);
+                        });
+                        ActionBarMenuSubItem statsItem = ActionBarMenuItem.addItem(subLayout, R.drawable.msg_stats, LocaleController.getString(R.string.LotusChatStatsTitle), false, getResourceProvider());
+                        statsItem.setOnClickListener(v -> {
+                            headerItem.toggleSubMenu();
+                            org.telegram.utils.lotus.LotusChatToolsHelper.showChatStatsDialog(ChatActivity.this, currentAccount, dialog_id, getLotusChatTitle());
+                        });
+                        ActionBarMenuSubItem noteItem = ActionBarMenuItem.addItem(subLayout, R.drawable.msg_edit, LocaleController.getString(R.string.LotusContactNoteMenu), false, getResourceProvider());
+                        noteItem.setOnClickListener(v -> {
+                            headerItem.toggleSubMenu();
+                            org.telegram.utils.lotus.LotusChatToolsHelper.showContactNoteDialog(ChatActivity.this, dialog_id, getLotusChatTitle());
+                        });
+                        ActionBarMenuSubItem burnItem = ActionBarMenuItem.addItem(subLayout, R.drawable.msg_autodelete, LocaleController.getString(R.string.LotusAutoBurnTitle), false, getResourceProvider());
+                        burnItem.setOnClickListener(v -> {
+                            headerItem.toggleSubMenu();
+                            org.telegram.utils.lotus.LotusChatToolsHelper.showAutoBurnPickerDialog(ChatActivity.this);
+                        });
+                        ActionBarMenuSubItem exportItem = ActionBarMenuItem.addItem(subLayout, R.drawable.msg_download, LocaleController.getString(R.string.LotusChatExportMenu), false, getResourceProvider());
+                        exportItem.setOnClickListener(v -> {
+                            headerItem.toggleSubMenu();
+                            org.telegram.utils.lotus.LotusChatExportHelper.showExportDialog(ChatActivity.this, currentAccount, dialog_id, getLotusChatTitle());
+                        });
+                        if (lotusChatMenuItems != null && !lotusChatMenuItems.isEmpty()) {
+                            subLayout.addView(new ActionBarPopupWindow.GapView(context, getResourceProvider()), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
+                            for (int lci = 0; lci < lotusChatMenuItems.size(); lci++) {
+                                final org.telegram.utils.lotus.plugins.LotusPluginModels.DynamicMenuItem pItem = lotusChatMenuItems.get(lci);
+                                ActionBarMenuSubItem dynSub = ActionBarMenuItem.addItem(subLayout, pItem.iconRes, pItem.text, false, getResourceProvider());
+                                dynSub.setOnClickListener(v -> {
+                                    headerItem.toggleSubMenu();
+                                    invokeLotusChatDynamicItem(pItem);
+                                });
+                            }
+                        }
+                        return subLayout;
+                    }
+            );
+            lotusMenuItem.setOnClickListener(v -> lotusMenuItem.openSwipeBack());
+        }
+        if (!inPreviewMode && org.telegram.utils.lotus.plugins.LotusPluginEngine.hasChatButtons()) {
+            lotusChatButtons = org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().getDynamicMenuItems(
+                    org.telegram.utils.lotus.plugins.LotusPluginModels.MENU_CHAT_BUTTON);
+            if (!lotusChatButtons.isEmpty()) {
+                int iconRes = lotusChatButtons.size() == 1 ? lotusChatButtons.get(0).iconRes : R.drawable.msg_bots;
+                lotusChatButtonItem = menu.addItem(chat_menu_lotus_button, iconRes);
+                lotusChatButtonItem.setContentDescription(lotusChatButtons.size() == 1
+                        ? lotusChatButtons.get(0).text
+                        : LocaleController.getString(R.string.LotusPluginsTitle));
+            }
+        }
         menu.setVisibility(inMenuMode ? View.GONE : View.VISIBLE);
 
         updateTitle(false);
@@ -4601,10 +4772,6 @@ public class ChatActivity extends BaseFragment implements
             if (attachItem != null) {
                 attachItem.setAlpha(0.0f);
             }
-        }
-
-        if (BuildConfig.DEBUG_PRIVATE_VERSION && headerItem != null) {
-            headerItem.lazilyAddSubItem(888, R.drawable.menu_download_round, "Dump Canvas");
         }
 
         actionModeViews.clear();
@@ -5164,7 +5331,8 @@ public class ChatActivity extends BaseFragment implements
                             currentEncryptedChat == null && message.getId() < 0 ||
                             currentChat != null && ChatObject.isForum(currentChat) && !allowReplyOnOpenTopic ||
                             hasTextSelection() ||
-                            message.isEphemeral() && message.isOut()
+                            message.isEphemeral() && message.isOut() ||
+                            SharedSettings.swipeMessageAction.get() == SharedSettings.SwipeMessageAction.NONE
                         ) {
                             slidingViewSetOffset(0);
                             slidingView = null;
@@ -5242,7 +5410,28 @@ public class ChatActivity extends BaseFragment implements
                             fragment.setDelegate(ChatActivity.this);
                             presentFragment(fragment);
                         } else {
-                            showFieldPanelForReply(getSlidingMessageObject());
+                            SharedSettings.SwipeMessageAction swipeAction = SharedSettings.swipeMessageAction.get();
+                            MessageObject slidingMsg = getSlidingMessageObject();
+                            if (swipeAction == SharedSettings.SwipeMessageAction.REPLY || slidingMsg == null) {
+                                showFieldPanelForReply(slidingMsg);
+                            } else {
+                                int optToRun = -1;
+                                if (swipeAction == SharedSettings.SwipeMessageAction.FORWARD && !isPeerNoForwards() && (slidingMsg.messageOwner == null || !slidingMsg.messageOwner.noforwards)) {
+                                    optToRun = OPTION_FORWARD;
+                                } else if (swipeAction == SharedSettings.SwipeMessageAction.COPY && !isPeerNoForwards() && (slidingMsg.messageOwner == null || !slidingMsg.messageOwner.noforwards)) {
+                                    optToRun = OPTION_COPY;
+                                } else if (swipeAction == SharedSettings.SwipeMessageAction.EDIT && slidingMsg.canEditMessage(currentChat) && slidingMsg.type != MessageObject.TYPE_POLL) {
+                                    optToRun = OPTION_EDIT;
+                                } else if (swipeAction == SharedSettings.SwipeMessageAction.DELETE && slidingMsg.canDeleteMessage(chatMode == MODE_SCHEDULED, currentChat)) {
+                                    optToRun = OPTION_DELETE;
+                                }
+                                if (optToRun != -1) {
+                                    selectedObject = slidingMsg;
+                                    selectedObjectGroup = null;
+                                    selectedObjectToEditCaption = null;
+                                    processSelectedOption(optToRun);
+                                }
+                            }
                         }
                     }
                     endTrackingX = slidingViewGetOffsetX();
@@ -6890,6 +7079,9 @@ public class ChatActivity extends BaseFragment implements
                 return 1000;
             }
         });
+        chatLayoutManager.setItemPrefetchEnabled(true);
+        chatLayoutManager.setInitialPrefetchItemCount(6);
+        chatListView.setItemViewCacheSize(8);
         chatListView.setLayoutManager(chatLayoutManager);
         chatListView.addItemDecoration(new RecyclerView.ItemDecoration() {
             @Override
@@ -7089,6 +7281,9 @@ public class ChatActivity extends BaseFragment implements
                 emojiAnimationsOverlay.onScrolled(dy);
                 ReactionsEffectOverlay.onScrolled(dy);
                 checkTranslation(false);
+                if (SharedSettings.hideKeyboardOnScroll.get() && recyclerView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && dy != 0 && isKeyboardVisible() && getParentActivity() != null) {
+                    AndroidUtilities.hideKeyboard(getParentActivity().getCurrentFocus());
+                }
 
                 if (savedMessagesTagHint != null) {
                     if (savedMessagesTagHint.shown()) {
@@ -7503,7 +7698,8 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     String username = ChatObject.getPublicUsername(chat);
                     if (username != null) {
-                        chatActivityEnterView.replaceWithText(start, len, "@" + username + " ", false);
+                        String suffix = org.telegram.utils.settings.SharedSettings.commaAfterMention.get() ? ", " : " ";
+                        chatActivityEnterView.replaceWithText(start, len, "@" + username + suffix, false);
                     }
                 }
             } else if (object instanceof TLRPC.User) {
@@ -7511,12 +7707,13 @@ public class ChatActivity extends BaseFragment implements
                 if (searchingForUser && searchContainer != null && searchContainer.getVisibility() == View.VISIBLE) {
                     searchUserMessages(user, null);
                 } else {
+                    String suffix = org.telegram.utils.settings.SharedSettings.commaAfterMention.get() ? ", " : " ";
                     if (UserObject.getPublicUsername(user) != null) {
-                        chatActivityEnterView.replaceWithText(start, len, "@" + UserObject.getPublicUsername(user) + " ", false);
+                        chatActivityEnterView.replaceWithText(start, len, "@" + UserObject.getPublicUsername(user) + suffix, false);
                     } else {
                         String name = UserObject.getFirstName(user, false);
-                        Spannable spannable = new SpannableString(name + " ");
-                        spannable.setSpan(new URLSpanUserMention("" + user.id, 3), 0, spannable.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        Spannable spannable = new SpannableString(name + suffix);
+                        spannable.setSpan(new URLSpanUserMention("" + user.id, 3), 0, name.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         chatActivityEnterView.replaceWithText(start, len, spannable, false);
                     }
                 }
@@ -8794,6 +8991,10 @@ public class ChatActivity extends BaseFragment implements
                         }
                     } else if (isNewsChannel()) {
                         showChannelMembershipMenu();
+                    } else if (SharedSettings.channelBottomButton.get() == SharedSettings.ChannelBottomButton.DISCUSS && chatInfo != null && chatInfo.linked_chat_id != 0) {
+                        Bundle args = new Bundle();
+                        args.putLong("chat_id", chatInfo.linked_chat_id);
+                        presentFragment(new ChatActivity(args));
                     } else {
                         toggleMute(true);
                     }
@@ -16473,6 +16674,10 @@ public class ChatActivity extends BaseFragment implements
         if (messageObject == null || messageObject.isOut() || !messageObject.isSecretMedia() || messageObject.messageOwner.ttl != 0x7FFFFFFF) {
             return null;
         }
+        if (org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get()) {
+            org.telegram.utils.lotus.LotusTtlMediaSaver.saveMessageMediaAsync(getParentActivity(), currentAccount, messageObject, true, false);
+            return null;
+        }
         final long taskId = getMessagesController().createDeleteShowOnceTask(dialog_id, messageObject.getId());
         messageObject.forceExpired = true;
         if (messageObject.isOutOwner() || !messageObject.isRoundOnce() && !messageObject.isVoiceOnce()) {
@@ -17432,7 +17637,7 @@ public class ChatActivity extends BaseFragment implements
         }
         updateFloatingTopicView();
         invalidateChatListViewTopPadding();
-        if (!firstLoading && !paused && !inPreviewMode && (chatMode == 0 || chatMode == MODE_SUGGESTIONS) && !getMessagesController().ignoreSetOnline) {
+        if (!firstLoading && !paused && !inPreviewMode && (chatMode == 0 || chatMode == MODE_SUGGESTIONS) && ApplicationLoader.isScreenOn) {
             int scheduledRead = 0;
             if ((maxPositiveUnreadId != Integer.MIN_VALUE || maxNegativeUnreadId != Integer.MAX_VALUE)) {
                 int counterDecrement = 0;
@@ -22416,6 +22621,9 @@ public class ChatActivity extends BaseFragment implements
             if (obj.messageOwner.action instanceof TLRPC.TL_messageActionChannelMigrateFrom) {
                 continue;
             }
+            if (FilterController.getInstance().shouldHideMessage(currentAccount, obj)) {
+                continue;
+            }
 
             final boolean canAnimateMessage = needAnimateToMessage != null && needAnimateToMessage.getId() == messageId && messageId < 0 && chatMode != MODE_SCHEDULED
                 && (chatMode != MODE_QUICK_REPLIES || messages.size() + 1 < getMessagesController().config.quickReplyMessagesLimit.get())
@@ -23313,9 +23521,20 @@ public class ChatActivity extends BaseFragment implements
                 boolean scheduled = (Boolean) args[2];
                 int mode = (Integer) args[3];
                 if (mode != chatMode && chatMode != MODE_SAVED && chatMode != MODE_SUGGESTIONS) {
-                    if (chatMode != MODE_SCHEDULED && mode == MODE_SCHEDULED && !isPaused && LaunchActivity.getSafeLastFragment() == this && messagePreviewParams == null) {
-                        if (!arr.isEmpty() && arr.get(0).getId() < 0) {
-                            openScheduledMessages(arr.get(0).getId(), arr.get(0).messageOwner != null && arr.get(0).messageOwner.video_processing_pending);
+                    if (chatMode != MODE_SCHEDULED && mode == MODE_SCHEDULED) {
+                        if (arr != null && !arr.isEmpty()) {
+                            if (scheduledMessagesCount <= 0) {
+                                scheduledMessagesCount = arr.size();
+                            } else {
+                                scheduledMessagesCount += arr.size();
+                            }
+                            updateScheduledInterface(true);
+                        }
+                        if (!isPaused && LaunchActivity.getSafeLastFragment() == this && messagePreviewParams == null
+                                && !org.telegram.utils.lotus.GhostController.getInstance().shouldSuppressScheduledOpen(currentAccount, dialog_id)) {
+                            if (!arr.isEmpty() && arr.get(0).getId() < 0) {
+                                openScheduledMessages(arr.get(0).getId(), arr.get(0).messageOwner != null && arr.get(0).messageOwner.video_processing_pending);
+                            }
                         }
                     }
                     FileLog.d("ChatActivity didReceiveNewMessages return: opened scheduled messages");
@@ -23324,7 +23543,20 @@ public class ChatActivity extends BaseFragment implements
                 if (!scheduled) {
                     invalidatePaidMessagesPriceOnIncoming(arr);
                 }
-                processNewMessages(arr);
+                ArrayList<MessageObject> filteredArr = arr;
+                if (FilterController.getInstance().isFiltersEnabled()) {
+                    filteredArr = new ArrayList<>(arr.size());
+                    for (int a = 0, N = arr.size(); a < N; a++) {
+                        MessageObject m = arr.get(a);
+                        if (!FilterController.getInstance().shouldHideMessage(currentAccount, m)) {
+                            filteredArr.add(m);
+                        }
+                    }
+                    if (filteredArr.isEmpty()) {
+                        return;
+                    }
+                }
+                processNewMessages(filteredArr);
             } else if (ChatObject.isChannel(currentChat) && !currentChat.megagroup && chatInfo != null && did == -chatInfo.linked_chat_id) {
                 for (int a = 0, N = arr.size(); a < N; a++) {
                     MessageObject messageObject = arr.get(a);
@@ -23339,6 +23571,38 @@ public class ChatActivity extends BaseFragment implements
             loadSendAsPeers(true);
         } else if (id == NotificationCenter.didLoadSponsoredMessages) {
             addSponsoredMessages(true);
+        } else if (id == NotificationCenter.lotusMessagesMarkedDeleted) {
+            if (chatListView != null) {
+                boolean anyUpdated = false;
+                for (int a = 0, N = chatListView.getChildCount(); a < N; a++) {
+                    View child = chatListView.getChildAt(a);
+                    if (child instanceof ChatMessageCell && ((ChatMessageCell) child).refreshLotusDeletedStateIfChanged()) {
+                        anyUpdated = true;
+                    }
+                }
+                if (anyUpdated) {
+                    chatListView.invalidate();
+                }
+            }
+        } else if (id == NotificationCenter.lotusBadgesUpdated) {
+            updateTitle(false);
+            updateVisibleRows();
+        } else if (id == NotificationCenter.lotusFiltersUpdated) {
+            if (!messages.isEmpty()) {
+                boolean removed = false;
+                for (int i = messages.size() - 1; i >= 0; i--) {
+                    MessageObject m = messages.get(i);
+                    if (FilterController.getInstance().shouldHideMessage(currentAccount, m)) {
+                        messages.remove(i);
+                        messagesDict[0].remove(m.getId());
+                        removed = true;
+                    }
+                }
+                if (removed && chatAdapter != null) {
+                    chatAdapter.updateRowsSafe();
+                    chatAdapter.notifyDataSetChanged();
+                }
+            }
         } else if (id == NotificationCenter.closeChats) {
             if (args != null && args.length > 0) {
                 long did = (Long) args[0];
@@ -23643,8 +23907,14 @@ public class ChatActivity extends BaseFragment implements
             }
             processDeletedMessages(markAsDeletedMessages, channelId, sent, !movedToScheduled);
             if (movedToScheduled && chatMode != ChatActivity.MODE_SCHEDULED) {
-                getMessagesController().forceNoReload(dialog_id, ChatActivity.MODE_SCHEDULED);
-                openScheduledMessages(scheduledMessageId, true);
+                if (scheduledMessagesCount <= 0) {
+                    scheduledMessagesCount = 1;
+                }
+                updateScheduledInterface(true);
+                if (!org.telegram.utils.lotus.GhostController.getInstance().shouldSuppressScheduledOpen(currentAccount, dialog_id)) {
+                    getMessagesController().forceNoReload(dialog_id, ChatActivity.MODE_SCHEDULED);
+                    openScheduledMessages(scheduledMessageId, true);
+                }
             } else if (chatMode == ChatActivity.MODE_SCHEDULED && update && conversion && LaunchActivity.getSafeLastFragment() == this && isFullyVisible && sentMessages != null && !sentMessages.isEmpty() && parentLayout != null) {
                 if (this.messages.isEmpty() || markAsDeletedMessages.contains(convertingToastMessageId)) {
                     finishFragment();
@@ -29295,9 +29565,15 @@ public class ChatActivity extends BaseFragment implements
                     bottomOverlayChatText.setTextInfo(LocaleController.getString(R.string.ForumReplyToMessagesInTopic));
                     bottomOverlayChatText.setEnabled(false);
                 } else if (!isThreadChat()) {
+                    SharedSettings.ChannelBottomButton btnMode = SharedSettings.channelBottomButton.get();
                     if (isNewsChannel()) {
                         bottomOverlayChatText.setText(channelMembershipLabel(true));
                         bottomOverlayChatText.setEnabled(!channelMembershipRequest);
+                    } else if (btnMode == SharedSettings.ChannelBottomButton.HIDE) {
+                        forceNoBottom = true;
+                    } else if (btnMode == SharedSettings.ChannelBottomButton.DISCUSS && chatInfo != null && chatInfo.linked_chat_id != 0) {
+                        bottomOverlayChatText.setText(LocaleController.getString(R.string.LotusChannelDiscussButton), false);
+                        bottomOverlayChatText.setEnabled(true);
                     } else if (!getMessagesController().isDialogMuted(dialog_id, getTopicId())) {
                         bottomOverlayChatText.setText(LocaleController.getString(R.string.ChannelMuteNoCaps), false);
                         bottomOverlayChatText.setEnabled(true);
@@ -32703,6 +32979,7 @@ public class ChatActivity extends BaseFragment implements
                 .setColorProvider(BlurredBackgroundProviderImpl.messageMenuBackground(resourceProvider))
                 .setRadius(dp(12))
                 .setPadding(dp(8)));
+            FrameLayout quickActionsBar = null;
 
             boolean addGap = false;
 
@@ -33445,6 +33722,116 @@ public class ChatActivity extends BaseFragment implements
                         popupLayout.addView(new ActionBarPopupWindow.GapView(contentView.getContext(), themeDelegate), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
                     }
                 }
+                final ArrayList<Integer> quickOptions = new ArrayList<>();
+                final ArrayList<CharSequence> quickTitles = new ArrayList<>();
+                final ArrayList<Integer> quickIcons = new ArrayList<>();
+                if (SharedSettings.quickMenuDock.get() && !suggestEdit && !isEphemeral) {
+                    final int[] quickCandidates = new int[] {
+                        SharedSettings.quickMenuReply.get() ? OPTION_REPLY : -1,
+                        SharedSettings.quickMenuDelete.get() ? OPTION_DELETE : -1,
+                        SharedSettings.quickMenuCopy.get() ? OPTION_COPY : -1,
+                        SharedSettings.quickMenuForward.get() ? OPTION_FORWARD : -1,
+                        SharedSettings.quickMenuEdit.get() ? OPTION_EDIT : -1,
+                        (SharedSettings.lotusTranslatorEnabled.get() && SharedSettings.quickMenuTranslate.get()) ? OPTION_TRANSLATE : -1
+                    };
+                    for (int quickOpt : quickCandidates) {
+                        if (quickOpt == -1) {
+                            continue;
+                        }
+                        if (quickOpt == OPTION_DELETE) {
+                            if (showWelcomeMessageRevertOption(selectedObject)) {
+                                continue;
+                            }
+                            if (selectedObject != null && (selectedObject.messageOwner.ttl_period != 0 || selectedObject.isPaidSuggestedPostProtected())) {
+                                continue;
+                            }
+                        }
+                        int idx = options.indexOf(quickOpt);
+                        if (idx >= 0 && idx < items.size() && idx < icons.size()) {
+                            quickOptions.add(quickOpt);
+                            quickTitles.add(items.get(idx));
+                            quickIcons.add(icons.get(idx));
+                        }
+                    }
+                    final boolean keepInMenu = SharedSettings.quickMenuKeepInMenu.get();
+                    int visibleRemaining = 0;
+                    for (int a = 0, N = options.size(); a < N; a++) {
+                        int opt = options.get(a);
+                        if (opt == OPTION_DELETE && showWelcomeMessageRevertOption(selectedObject)) {
+                            continue;
+                        }
+                        if (keepInMenu || !quickOptions.contains(opt)) {
+                            visibleRemaining++;
+                        }
+                    }
+                    if (!quickOptions.isEmpty() && visibleRemaining >= 1) {
+                        if (!keepInMenu) {
+                            for (int a = options.size() - 1; a >= 0; a--) {
+                                if (quickOptions.contains(options.get(a))) {
+                                    options.remove(a);
+                                    items.remove(a);
+                                    icons.remove(a);
+                                }
+                            }
+                        }
+                    } else {
+                        quickOptions.clear();
+                        quickTitles.clear();
+                        quickIcons.clear();
+                    }
+                }
+                if (!quickOptions.isEmpty()) {
+                    quickActionsBar = new FrameLayout(contentView.getContext());
+                    quickActionsBar.setPadding(dp(8), dp(8), dp(8), dp(8));
+                    quickActionsBar.setBackground(
+                        scrimBlur3Factory.create(quickActionsBar, true)
+                            .setColorProvider(BlurredBackgroundProviderImpl.messageMenuBackground(resourceProvider))
+                            .setRadius(dp(12))
+                            .setPadding(dp(8))
+                    );
+
+                    LinearLayout quickRow = new LinearLayout(contentView.getContext());
+                    quickRow.setOrientation(LinearLayout.HORIZONTAL);
+                    quickRow.setGravity(Gravity.CENTER_VERTICAL);
+                    quickRow.setPadding(dp(5), dp(4), dp(5), dp(4));
+
+                    for (int q = 0; q < quickOptions.size(); q++) {
+                        final int qOption = quickOptions.get(q);
+                        final CharSequence qTitle = quickTitles.get(q);
+                        final int qIconRes = quickIcons.get(q);
+                        final boolean isDestructive = qOption == OPTION_DELETE;
+
+                        FrameLayout btn = new FrameLayout(contentView.getContext());
+                        int selectorColor = isDestructive
+                            ? Theme.multAlpha(getThemedColor(Theme.key_text_RedRegular), 0.14f)
+                            : getThemedColor(Theme.key_dialogButtonSelector);
+                        btn.setBackground(Theme.createRadSelectorDrawable(selectorColor, 9, 9));
+                        btn.setContentDescription(qTitle);
+                        ScaleStateListAnimator.apply(btn, 0.04f, 1.3f);
+
+                        ImageView iconView = new ImageView(contentView.getContext());
+                        iconView.setScaleType(ImageView.ScaleType.CENTER);
+                        iconView.setImageResource(qIconRes);
+                        if (isDestructive) {
+                            iconView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_text_RedRegular), PorterDuff.Mode.MULTIPLY));
+                        } else {
+                            ThemeBind.colorFilter(iconView, Theme.key_actionBarDefaultSubmenuItemIcon, themeDelegate, PorterDuff.Mode.MULTIPLY);
+                        }
+                        btn.addView(iconView, LayoutHelper.createFrame(24, 24, Gravity.CENTER));
+                        btn.setOnClickListener(v1 -> {
+                            if (selectedObject == null) {
+                                return;
+                            }
+                            processSelectedOption(qOption);
+                        });
+                        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(0, dp(42), 1f);
+                        if (q > 0) {
+                            btnParams.leftMargin = dp(2);
+                        }
+                        quickRow.addView(btn, btnParams);
+                    }
+                    quickActionsBar.addView(quickRow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                }
                 scrimPopupWindowItems = new ActionBarMenuSubItem[items.size()];
                 scrimPopupRedItem = null;
                 for (int a = 0, N = items.size(); a < N; a++) {
@@ -33509,6 +33896,28 @@ public class ChatActivity extends BaseFragment implements
                         processSelectedOption(options.get(i));
                     });
                     if (option == OPTION_TRANSLATE) {
+                        if (SharedSettings.lotusTranslatorEnabled.get()) {
+                            waitForLangDetection.set(false);
+                            cell.setVisibility(View.VISIBLE);
+                            cell.setOnClickListener(e -> {
+                                if (selectedObject == null || i >= options.size()) {
+                                    return;
+                                }
+                                processSelectedOption(OPTION_TRANSLATE);
+                            });
+                            cell.setOnLongClickListener(e -> {
+                                if (selectedObject == null || i >= options.size()) {
+                                    return false;
+                                }
+                                handleLotusTranslateOption(true);
+                                selectedObject = null;
+                                selectedObjectGroup = null;
+                                selectedObjectToEditCaption = null;
+                                closeMenu(true);
+                                return true;
+                            });
+                            continue;
+                        }
                         final boolean translateEnabled = getMessagesController().getTranslateController().isContextTranslateEnabled();
                         String toLangDefault = LocaleController.getInstance().getCurrentLocale().getLanguage();
                         String toLang = TranslateAlert2.getToLanguage();
@@ -33846,6 +34255,7 @@ public class ChatActivity extends BaseFragment implements
                 boolean showNoForwards = (isPeerNoForwards() || message.messageOwner.noforwards && currentUser != null && currentUser.bot) && message.messageOwner.action == null && message.isSent() && !message.isEditing() && chatMode != MODE_SCHEDULED && chatMode != MODE_SAVED && getDialogId() != UserObject.VERIFY;
                 scrimPopupContainerLayout.addView(popupLayout, LayoutHelper.createLinearRelatively(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, isReactionsAvailable ? 16 : 0, 0, isReactionsAvailable ? 36 : 0, 0));
                 scrimPopupContainerLayout.setPopupWindowLayout(popupLayout);
+                ArrayList<FrameLayout> bottomBanners = new ArrayList<>();
                 if (showNoForwards) {
                     popupLayout.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
                     boolean isChannel = ChatObject.isChannel(currentChat) && !currentChat.megagroup;
@@ -33879,8 +34289,7 @@ public class ChatActivity extends BaseFragment implements
                     fl.setBackground(shadowDrawable2);
                     ThemeBind.drawableColorFilter(fl, shadowDrawable2, Theme.key_actionBarDefaultSubmenuBackground, getResourceProvider(), PorterDuff.Mode.MULTIPLY);
                     fl.addView(tv, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 11, 11, 11, 11));
-                    scrimPopupContainerLayout.addView(fl, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, isReactionsAvailable ? 16 : 0, -8, isReactionsAvailable ? 36 : 0, 0));
-                    scrimPopupContainerLayout.applyViewBottom(fl);
+                    bottomBanners.add(fl);
                 }
 
                 if (message.isSendError() && message.messageOwner != null && message.messageOwner.errorNewPriceStars > 0) {
@@ -33903,8 +34312,33 @@ public class ChatActivity extends BaseFragment implements
                     fl.setBackground(shadowDrawable2);
                     ThemeBind.drawableColorFilter(fl, shadowDrawable2, Theme.key_actionBarDefaultSubmenuBackground, getResourceProvider(), PorterDuff.Mode.MULTIPLY);
                     fl.addView(tv, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 11, 11, 11, 11));
-                    scrimPopupContainerLayout.addView(fl, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, isReactionsAvailable ? 16 : 0, -8, isReactionsAvailable ? 36 : 0, 0));
-                    scrimPopupContainerLayout.applyViewBottom(fl);
+                    bottomBanners.add(fl);
+                }
+
+                if (quickActionsBar != null && bottomBanners.isEmpty()) {
+                    scrimPopupContainerLayout.addView(quickActionsBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, isReactionsAvailable ? 16 : 0, -10, isReactionsAvailable ? 36 : 0, 0));
+                    scrimPopupContainerLayout.applyViewBottom(quickActionsBar);
+                } else if (quickActionsBar != null) {
+                    FrameLayout bottomWrapper = new FrameLayout(contentView.getContext());
+                    bottomWrapper.setClipChildren(false);
+                    bottomWrapper.setClipToPadding(false);
+                    LinearLayout bottomColumn = new LinearLayout(contentView.getContext());
+                    bottomColumn.setOrientation(LinearLayout.VERTICAL);
+                    bottomColumn.setClipChildren(false);
+                    bottomColumn.setClipToPadding(false);
+                    bottomColumn.addView(quickActionsBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                    for (int b = 0; b < bottomBanners.size(); b++) {
+                        bottomColumn.addView(bottomBanners.get(b), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, -8, 0, 0));
+                    }
+                    bottomWrapper.addView(bottomColumn, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                    scrimPopupContainerLayout.addView(bottomWrapper, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, isReactionsAvailable ? 16 : 0, -10, isReactionsAvailable ? 36 : 0, 0));
+                    scrimPopupContainerLayout.applyViewBottom(bottomWrapper);
+                } else {
+                    for (int b = 0; b < bottomBanners.size(); b++) {
+                        FrameLayout fl = bottomBanners.get(b);
+                        scrimPopupContainerLayout.addView(fl, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT, isReactionsAvailable ? 16 : 0, -8, isReactionsAvailable ? 36 : 0, 0));
+                        scrimPopupContainerLayout.applyViewBottom(fl);
+                    }
                 }
 
                 if (message.contentType == 0) {
@@ -34196,7 +34630,7 @@ public class ChatActivity extends BaseFragment implements
             businessLinksEmptyView = new BusinessLinksEmptyView(getContext(), this, businessLink, getResourceProvider());
             businessLinksEmptyView.setBackground(Theme.createServiceDrawable(AndroidUtilities.dp(24), businessLinksEmptyView, contentView, getThemedPaint(Theme.key_paint_chatActionBackground)));
             emptyViewContainer.addView(businessLinksEmptyView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
-        } else if (preloadedGreetingsSticker != null && currentUser != null && !userBlocked || userInfo != null && getDialogId() != getUserConfig().getClientUserId() && (userInfo.contact_require_premium && !getUserConfig().isPremium() || userInfo.send_paid_messages_stars > StarsController.getInstance(currentAccount).getBalance().amount)) {
+        } else if (!SharedSettings.hideGreetingSticker.get() && (preloadedGreetingsSticker != null && currentUser != null && !userBlocked || userInfo != null && getDialogId() != getUserConfig().getClientUserId() && (userInfo.contact_require_premium && !getUserConfig().isPremium() || userInfo.send_paid_messages_stars > StarsController.getInstance(currentAccount).getBalance().amount))) {
             greetingsViewContainer = new ChatGreetingsView(getContext(), currentUser, currentAccount, preloadedGreetingsSticker, themeDelegate) {
                 @Override
                 protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -34242,7 +34676,7 @@ public class ChatActivity extends BaseFragment implements
                     emptyMessage = LocaleController.getString(R.string.NoScheduledMessages);
                 } else if (currentUser != null && currentUser.id != 777000 && currentUser.id != 429000 && currentUser.id != 4244000 && MessagesController.isSupportUser(currentUser)) {
                     emptyMessage = LocaleController.getString(R.string.GotAQuestion);
-                } else if (chatMode != MODE_SUGGESTIONS && (currentUser == null || currentUser.self || currentUser.deleted || userBlocked)) {
+                } else if (SharedSettings.hideGreetingSticker.get() || chatMode != MODE_SUGGESTIONS && (currentUser == null || currentUser.self || currentUser.deleted || userBlocked)) {
                     emptyMessage = LocaleController.getString(R.string.NoMessages);
                 }
                 if (emptyMessage == null) {
@@ -35964,6 +36398,70 @@ public class ChatActivity extends BaseFragment implements
             case OPTION_WELCOME_REVERT:
                 getMessagesController().revertWelcomeEphemeralMessage(selectedObject);
                 break;
+            case OPTION_LOTUS_WHISPER: {
+                final MessageObject msg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
+                if (msg != null) {
+                    org.telegram.utils.lotus.LotusWhisperHelper.transcribeMessage(ChatActivity.this, currentAccount, msg);
+                }
+                break;
+            }
+            case OPTION_LOTUS_SAVE_TTL: {
+                final MessageObject msg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
+                if (msg != null) {
+                    org.telegram.utils.lotus.LotusTtlMediaSaver.saveMessageMediaAsync(getParentActivity(), currentAccount, msg, true, true);
+                }
+                break;
+            }
+            case OPTION_LOTUS_EDIT_HISTORY: {
+                final MessageObject msg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
+                if (msg != null && getParentActivity() != null) {
+                    java.util.List<SpyController.EditRecord> records = SpyController.getInstance().getEditHistory(currentAccount, msg.getDialogId(), msg.getId());
+                    if (!records.isEmpty()) {
+                        presentFragment(new LotusEditHistoryActivity(msg, themeDelegate));
+                    }
+                }
+                break;
+            }
+            case OPTION_LOTUS_READ_DATE: {
+                final MessageObject msg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
+                if (msg != null && getParentActivity() != null) {
+                    int readAt = SpyController.getInstance().getReadDate(currentAccount, msg.getDialogId(), msg.getId());
+                    if (readAt > 0) {
+                        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
+                        builder.setTitle(LocaleController.getString(R.string.LotusReadDate));
+                        builder.setMessage(LocaleController.formatDateCallLog(readAt));
+                        builder.setPositiveButton(LocaleController.getString(R.string.OK), null);
+                        showDialog(builder.create());
+                    }
+                }
+                break;
+            }
+            case OPTION_LOTUS_SHADOWBAN: {
+                final MessageObject msg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
+                if (msg != null) {
+                    long fromId = msg.getFromChatId();
+                    if (fromId != 0) {
+                        boolean currentlyBanned = FilterController.getInstance().isShadowbanned(fromId);
+                        FilterController.getInstance().setShadowbanned(fromId, !currentlyBanned);
+                    }
+                }
+                break;
+            }
+            case OPTION_LOTUS_MARK_READ: {
+                final MessageObject msg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
+                if (msg != null) {
+                    int msgDate = msg.messageOwner != null ? msg.messageOwner.date : 0;
+                    org.telegram.utils.lotus.GhostController.getInstance().markDialogReadExplicitly(currentAccount, dialog_id, msg.getId(), msgDate);
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, LocaleController.getString(R.string.LotusGhostMarkedRead)).show();
+                }
+                break;
+            }
+            case OPTION_TRANSLATE: {
+                if (SharedSettings.lotusTranslatorEnabled.get()) {
+                    handleLotusTranslateOption(false);
+                }
+                break;
+            }
             case OPTION_SUGGESTION_ADD_OFFER:
             case OPTION_SUGGESTION_EDIT_PRICE: {
                 final MessageObject msg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
@@ -35991,11 +36489,98 @@ public class ChatActivity extends BaseFragment implements
                 }, getResourceProvider(), AlertsCreator.SUGGEST_DATE_PICKER_MODE_EDIT).show(), AmountUtils.Amount.of(suggestedPost != null ? suggestedPost.price : null), !ChatObject.canManageMonoForum(currentAccount, getDialogId()));
                 break;
             }
+            default: {
+                if (option >= OPTION_LOTUS_PLUGIN_BASE && lotusPluginMenuActions != null) {
+                    int idx = option - OPTION_LOTUS_PLUGIN_BASE;
+                    if (idx >= 0 && idx < lotusPluginMenuActions.size()) {
+                        org.telegram.utils.lotus.plugins.LotusPluginModels.MenuActionItem actionItem = lotusPluginMenuActions.get(idx);
+                        MessageObject targetMsg = selectedObjectGroup != null ? selectedObjectGroup.findPrimaryMessageObject() : selectedObject;
+                        org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().invokeMessageMenuAction(currentAccount, actionItem, targetMsg);
+                    }
+                }
+                break;
+            }
         }
         selectedObject = null;
         selectedObjectGroup = null;
         selectedObjectToEditCaption = null;
         closeMenu(!preserveDim);
+    }
+
+    private void handleLotusTranslateOption(boolean forceSheet) {
+        if (selectedObject == null) {
+            return;
+        }
+        org.telegram.utils.lotus.LotusTranslatorController tc = org.telegram.utils.lotus.LotusTranslatorController.getInstance();
+        MessageObject activeInline = tc.hasActiveInlineTranslation(currentAccount, selectedObject, selectedObjectGroup)
+                ? tc.findActiveInlineMessage(currentAccount, selectedObject, selectedObjectGroup)
+                : null;
+        if (activeInline != null && !forceSheet) {
+            tc.clearInlineTranslation(currentAccount, activeInline);
+            return;
+        }
+
+        MessageObject targetMsg = activeInline != null ? activeInline : selectedObject;
+        int[] messageIdToTranslate = new int[] { targetMsg.getId() };
+        CharSequence textToTranslate = activeInline != null && activeInline.messageOwner != null
+                ? activeInline.messageOwner.message
+                : selectedObject.getMessageTextToTranslate(selectedObjectGroup, messageIdToTranslate);
+
+        if (selectedObjectGroup != null && selectedObjectGroup.messages != null && messageIdToTranslate[0] != targetMsg.getId()) {
+            for (int k = 0; k < selectedObjectGroup.messages.size(); k++) {
+                MessageObject candidate = selectedObjectGroup.messages.get(k);
+                if (candidate != null && candidate.getId() == messageIdToTranslate[0]) {
+                    targetMsg = candidate;
+                    break;
+                }
+            }
+        }
+        if (TextUtils.isEmpty(textToTranslate) && targetMsg != null && targetMsg.messageOwner != null) {
+            textToTranslate = targetMsg.messageOwner.message;
+        }
+        if (TextUtils.isEmpty(textToTranslate)) {
+            return;
+        }
+
+        String fromLang = tc.getEffectiveFromLanguage();
+        String toLang = tc.getEffectiveToLanguage();
+        TLRPC.InputPeer inputPeer = (targetMsg != null && (targetMsg.isPoll() || targetMsg.isVoiceTranscriptionOpen() || targetMsg.isSponsored() || targetMsg.scheduled || chatMode == MODE_QUICK_REPLIES || currentEncryptedChat != null))
+                ? null
+                : getMessagesController().getInputPeer(dialog_id);
+
+        boolean canInline = !forceSheet
+                && SharedSettings.lotusTranslateDisplayMode.get() == SharedSettings.TranslateDisplayMode.INLINE
+                && targetMsg != null
+                && targetMsg.messageOwner != null
+                && !targetMsg.isPoll()
+                && !targetMsg.isVoiceTranscriptionOpen()
+                && targetMsg.type != MessageObject.TYPE_ARTICLE
+                && !TextUtils.isEmpty(targetMsg.messageOwner.message);
+
+        if (canInline) {
+            tc.translateMessageInline(currentAccount, targetMsg, inputPeer, fromLang, toLang, errMsg -> {
+                if (getParentActivity() != null && !TextUtils.isEmpty(errMsg)) {
+                    BulletinFactory.of(this).createErrorBulletin(errMsg).show();
+                }
+            });
+        } else if (getParentActivity() != null) {
+            boolean noForwards = isPeerNoForwards()
+                    || (targetMsg != null && targetMsg.messageOwner != null && targetMsg.messageOwner.noforwards)
+                    || getDialogId() == UserObject.VERIFY;
+            org.telegram.ui.Components.lotus.LotusTranslateSheet sheet =
+                    new org.telegram.ui.Components.lotus.LotusTranslateSheet(
+                            getParentActivity(),
+                            currentAccount,
+                            textToTranslate.toString(),
+                            fromLang,
+                            toLang,
+                            inputPeer,
+                            messageIdToTranslate[0],
+                            noForwards,
+                            themeDelegate
+                    );
+            showDialog(sheet);
+        }
     }
 
     public void showSuggestionOfferForEditMessage(MessageSuggestionParams oldParams) {
@@ -43341,6 +43926,25 @@ public class ChatActivity extends BaseFragment implements
                     presentFragment(fragment);
                 }
             } else if (message.type == MessageObject.TYPE_FILE || message.type == MessageObject.TYPE_TEXT) {
+                if (org.telegram.utils.lotus.plugins.LotusPluginEngine.isPluginFileName(message.getDocumentName())) {
+                    File locFile = null;
+                    if (message.messageOwner.attachPath != null && message.messageOwner.attachPath.length() != 0) {
+                        File f = new File(message.messageOwner.attachPath);
+                        if (f.exists()) {
+                            locFile = f;
+                        }
+                    }
+                    if (locFile == null) {
+                        File f = getFileLoader().getPathToMessage(message.messageOwner);
+                        if (f.exists()) {
+                            locFile = f;
+                        }
+                    }
+                    if (locFile != null && locFile.isFile()) {
+                        org.telegram.ui.Components.lotus.LotusPluginInstallSheet.showFromFile(ChatActivity.this, locFile, message.getDocumentName());
+                        return;
+                    }
+                }
                 if (message.getDocumentName().toLowerCase().endsWith("attheme")) {
                     File locFile = null;
                     if (message.messageOwner.attachPath != null && message.messageOwner.attachPath.length() != 0) {
@@ -47331,8 +47935,11 @@ public class ChatActivity extends BaseFragment implements
                     options.add(OPTION_PIN);
                     icons.add(R.drawable.msg_pin);
                 }
-                if (selectedObject != null && !selectedObject.isEphemeral() && selectedObject.contentType == 0 && ((!TextUtils.isEmpty(selectedObject.getMessageTextToTranslate(groupedMessages, null)) && !selectedObject.isAnimatedEmoji() && !selectedObject.isDice()) || (selectedObject.type == MessageObject.TYPE_ARTICLE && selectedObject.messageOwner != null && selectedObject.messageOwner.rich_message != null && !selectedObject.translated))) {
-                    items.add(LocaleController.getString(R.string.TranslateMessage));
+                final boolean lotusTranslated1 = SharedSettings.lotusTranslatorEnabled.get()
+                        && org.telegram.utils.lotus.LotusTranslatorController.hasInstance()
+                        && org.telegram.utils.lotus.LotusTranslatorController.getInstance().hasActiveInlineTranslation(currentAccount, selectedObject, groupedMessages);
+                if (lotusTranslated1 || (selectedObject != null && !selectedObject.isEphemeral() && selectedObject.contentType == 0 && ((!TextUtils.isEmpty(selectedObject.getMessageTextToTranslate(groupedMessages, null)) && !selectedObject.isAnimatedEmoji() && !selectedObject.isDice()) || (selectedObject.type == MessageObject.TYPE_ARTICLE && selectedObject.messageOwner != null && selectedObject.messageOwner.rich_message != null && !selectedObject.translated)))) {
+                    items.add(LocaleController.getString(lotusTranslated1 ? R.string.LotusTranslateShowOriginal : R.string.TranslateMessage));
                     options.add(OPTION_TRANSLATE);
                     icons.add(R.drawable.msg_translate);
                 }
@@ -47696,8 +48303,11 @@ public class ChatActivity extends BaseFragment implements
                         icons.add(R.drawable.msg_cancel);
                     }
                 }
-                if (selectedObject != null && !selectedObject.isEphemeral() && selectedObject.contentType == 0 && ((!TextUtils.isEmpty(selectedObject.getMessageTextToTranslate(selectedObjectGroup, null)) && !selectedObject.isAnimatedEmoji() && !selectedObject.isDice()) || (selectedObject.type == MessageObject.TYPE_ARTICLE && selectedObject.messageOwner != null && selectedObject.messageOwner.rich_message != null && !selectedObject.translated))) {
-                    items.add(LocaleController.getString(R.string.TranslateMessage));
+                final boolean lotusTranslated2 = SharedSettings.lotusTranslatorEnabled.get()
+                        && org.telegram.utils.lotus.LotusTranslatorController.hasInstance()
+                        && org.telegram.utils.lotus.LotusTranslatorController.getInstance().hasActiveInlineTranslation(currentAccount, selectedObject, selectedObjectGroup);
+                if (lotusTranslated2 || (selectedObject != null && !selectedObject.isEphemeral() && selectedObject.contentType == 0 && ((!TextUtils.isEmpty(selectedObject.getMessageTextToTranslate(selectedObjectGroup, null)) && !selectedObject.isAnimatedEmoji() && !selectedObject.isDice()) || (selectedObject.type == MessageObject.TYPE_ARTICLE && selectedObject.messageOwner != null && selectedObject.messageOwner.rich_message != null && !selectedObject.translated)))) {
+                    items.add(LocaleController.getString(lotusTranslated2 ? R.string.LotusTranslateShowOriginal : R.string.TranslateMessage));
                     options.add(OPTION_TRANSLATE);
                     icons.add(R.drawable.msg_translate);
                 }
@@ -47748,6 +48358,15 @@ public class ChatActivity extends BaseFragment implements
                     items.add(LocaleController.getString(R.string.Copy));
                     options.add(OPTION_COPY);
                     icons.add(R.drawable.msg_copy);
+                }
+                if (SharedSettings.lotusTranslatorEnabled.get() && selectedObject != null && !selectedObject.isEphemeral() && selectedObject.contentType == 0) {
+                    final boolean lotusTranslatedSecret = org.telegram.utils.lotus.LotusTranslatorController.hasInstance()
+                            && org.telegram.utils.lotus.LotusTranslatorController.getInstance().hasActiveInlineTranslation(currentAccount, selectedObject, selectedObjectGroup);
+                    if (lotusTranslatedSecret || (!TextUtils.isEmpty(selectedObject.getMessageTextToTranslate(selectedObjectGroup, null)) && !selectedObject.isAnimatedEmoji() && !selectedObject.isDice())) {
+                        items.add(LocaleController.getString(lotusTranslatedSecret ? R.string.LotusTranslateShowOriginal : R.string.TranslateMessage));
+                        options.add(OPTION_TRANSLATE);
+                        icons.add(R.drawable.msg_translate);
+                    }
                 }
                 if (!isThreadChat() && chatMode != MODE_SCHEDULED && currentChat != null && primaryMessage != null && (currentChat.has_link || primaryMessage.hasReplies()) && currentChat.megagroup && primaryMessage.canViewThread()) {
                     if (primaryMessage.hasReplies()) {
@@ -47852,6 +48471,56 @@ public class ChatActivity extends BaseFragment implements
             items.add(getString(R.string.WelcomeMessageRevert));
             options.add(OPTION_WELCOME_REVERT);
             icons.add(R.drawable.outline_revert_24);
+        }
+        if (primaryMessage != null && primaryMessage.getId() > 0) {
+            if (primaryMessage.isVoiceOnce() || primaryMessage.isRoundOnce() || primaryMessage.isSecretMedia() || primaryMessage.needDrawBluredPreview()) {
+                items.add(LocaleController.getString(R.string.LotusSpySaveTtlMenu));
+                options.add(OPTION_LOTUS_SAVE_TTL);
+                icons.add(R.drawable.msg_download);
+            }
+            if (primaryMessage.isVoice() || primaryMessage.isRoundVideo()) {
+                items.add(LocaleController.getString(R.string.LotusWhisperTranscribeMenu));
+                options.add(OPTION_LOTUS_WHISPER);
+                icons.add(R.drawable.msg_translate);
+            }
+            if (!SpyController.getInstance().getEditHistory(currentAccount, primaryMessage.getDialogId(), primaryMessage.getId()).isEmpty()) {
+                items.add(LocaleController.getString(R.string.LotusEditHistory));
+                options.add(OPTION_LOTUS_EDIT_HISTORY);
+                icons.add(R.drawable.ic_lotus_spy);
+            }
+            if (primaryMessage.isOutOwner() && SpyController.getInstance().getReadDate(currentAccount, primaryMessage.getDialogId(), primaryMessage.getId()) > 0) {
+                items.add(LocaleController.getString(R.string.LotusReadDate));
+                options.add(OPTION_LOTUS_READ_DATE);
+                icons.add(R.drawable.ic_lotus_spy);
+            }
+            if (!primaryMessage.isOutOwner() && currentChat != null && primaryMessage.getFromChatId() != 0) {
+                long fromId = primaryMessage.getFromChatId();
+                boolean banned = FilterController.getInstance().isShadowbanned(fromId);
+                items.add(LocaleController.getString(banned ? R.string.LotusShadowbanRemove : R.string.LotusShadowbanUser));
+                options.add(OPTION_LOTUS_SHADOWBAN);
+                icons.add(R.drawable.ic_lotus_filter);
+            }
+            if (org.telegram.utils.lotus.GhostController.getInstance().isDontReadMessages(currentAccount)
+                    && chatMode != MODE_SAVED
+                    && dialog_id != getUserConfig().getClientUserId()) {
+                items.add(LocaleController.getString(R.string.LotusGhostMarkRead));
+                options.add(OPTION_LOTUS_MARK_READ);
+                icons.add(R.drawable.msg_markread);
+            }
+            lotusPluginMenuActions = null;
+            if (org.telegram.utils.lotus.plugins.LotusPluginEngine.hasMenuHooks()) {
+                java.util.List<org.telegram.utils.lotus.plugins.LotusPluginModels.MenuActionItem> pluginItems =
+                        org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().collectMessageMenuItems(currentAccount, primaryMessage);
+                if (!pluginItems.isEmpty()) {
+                    lotusPluginMenuActions = pluginItems;
+                    for (int pi = 0; pi < pluginItems.size(); pi++) {
+                        org.telegram.utils.lotus.plugins.LotusPluginModels.MenuActionItem act = pluginItems.get(pi);
+                        items.add(act.title);
+                        options.add(OPTION_LOTUS_PLUGIN_BASE + pi);
+                        icons.add(org.telegram.utils.lotus.plugins.LotusPluginModels.resolveIconRes(act.iconName));
+                    }
+                }
+            }
         }
     }
 
@@ -49198,5 +49867,58 @@ public class ChatActivity extends BaseFragment implements
         keys.add(Theme.key_actionBarDefaultSubtitle);
         keys.add(Theme.key_actionBarDefaultTitle);
         keys.add(Theme.key_actionBarDefaultIcon);
+    }
+
+    public String getLotusChatTitle() {
+        if (currentChat != null && !TextUtils.isEmpty(currentChat.title)) {
+            return currentChat.title;
+        }
+        if (currentUser != null) {
+            return UserObject.getUserName(currentUser);
+        }
+        return "";
+    }
+
+    public String getLotusDraftText() {
+        if (chatActivityEnterView != null) {
+            CharSequence seq = chatActivityEnterView.getFieldText();
+            if (seq != null) {
+                return seq.toString();
+            }
+        }
+        return "";
+    }
+
+    public void setLotusDraftText(CharSequence text) {
+        if (chatActivityEnterView != null) {
+            chatActivityEnterView.setFieldText(text != null ? text : "");
+            if (chatActivityEnterView.getEditField() != null) {
+                chatActivityEnterView.getEditField().setSelection(chatActivityEnterView.getEditField().length());
+            }
+        }
+    }
+
+    public void appendLotusDraftText(CharSequence text) {
+        if (chatActivityEnterView == null || TextUtils.isEmpty(text)) {
+            return;
+        }
+        String cur = getLotusDraftText();
+        String next = TextUtils.isEmpty(cur) ? text.toString() : (cur + text);
+        setLotusDraftText(next);
+    }
+
+    private void invokeLotusChatDynamicItem(org.telegram.utils.lotus.plugins.LotusPluginModels.DynamicMenuItem item) {
+        if (item == null) return;
+        java.util.HashMap<String, Object> ctx = new java.util.HashMap<>();
+        ctx.put("dialog_id", dialog_id);
+        ctx.put("dialogId", dialog_id);
+        String title = getLotusChatTitle();
+        ctx.put("chat_title", title);
+        ctx.put("chatTitle", title);
+        ctx.put("draft", getLotusDraftText());
+        ctx.put("is_group", currentChat != null && !ChatObject.isChannelAndNotMegaGroup(currentChat));
+        ctx.put("is_channel", currentChat != null && ChatObject.isChannelAndNotMegaGroup(currentChat));
+        ctx.put("is_user", currentUser != null);
+        org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().invokeDynamicMenuItem(item, ctx);
     }
 }

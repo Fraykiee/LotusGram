@@ -137,25 +137,43 @@ ConnectionsManager::~ConnectionsManager() {
     pthread_mutex_destroy(&mutex);
 }
 
-ConnectionsManager& ConnectionsManager::getInstance(int32_t instanceNum) {
-    switch (instanceNum) {
-        case 0:
-            static ConnectionsManager instance0(0);
-            return instance0;
-        case 1:
-            static ConnectionsManager instance1(1);
-            return instance1;
-        case 2:
-            static ConnectionsManager instance2(2);
-            return instance2;
-        case 3:
-            static ConnectionsManager instance3(3);
-            return instance3;
-        case 4:
-        default:
-            static ConnectionsManager instance4(4);
-            return instance4;
+static pthread_mutex_t instancesMutex = PTHREAD_MUTEX_INITIALIZER;
+static ConnectionsManager *instances[MAX_ACCOUNT_COUNT] = {nullptr};
+static ConnectionsManager::DelegateFactory delegateFactory = nullptr;
+
+void ConnectionsManager::setDelegateFactory(DelegateFactory factory) {
+    pthread_mutex_lock(&instancesMutex);
+    delegateFactory = factory;
+    if (factory != nullptr) {
+        for (int32_t a = 0; a < MAX_ACCOUNT_COUNT; a++) {
+            if (instances[a] != nullptr) {
+                instances[a]->setDelegate(factory());
+            }
+        }
     }
+    pthread_mutex_unlock(&instancesMutex);
+}
+
+ConnectionsManager& ConnectionsManager::getInstance(int32_t instanceNum) {
+    if (instanceNum < 0) {
+        instanceNum = 0;
+    } else if (instanceNum >= MAX_ACCOUNT_COUNT) {
+        instanceNum = MAX_ACCOUNT_COUNT - 1;
+    }
+    ConnectionsManager *inst = instances[instanceNum];
+    if (inst == nullptr) {
+        pthread_mutex_lock(&instancesMutex);
+        inst = instances[instanceNum];
+        if (inst == nullptr) {
+            inst = new ConnectionsManager(instanceNum);
+            if (delegateFactory != nullptr) {
+                inst->setDelegate(delegateFactory());
+            }
+            instances[instanceNum] = inst;
+        }
+        pthread_mutex_unlock(&instancesMutex);
+    }
+    return *inst;
 }
 
 int ConnectionsManager::callEvents(int64_t now) {

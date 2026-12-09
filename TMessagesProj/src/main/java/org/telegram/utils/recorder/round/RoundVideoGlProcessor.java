@@ -95,6 +95,7 @@ final class RoundVideoGlProcessor {
     private boolean hasCameraFrame;
     private boolean hasNewCameraFrame;
     private boolean newCameraSessionReady;
+    private volatile boolean frontCameraActive = true;
     private int switchState;
     private long switchStageStartNs;
     private long cameraSwitchStartNs;
@@ -663,6 +664,11 @@ final class RoundVideoGlProcessor {
             int cameraTexture = secondary ? secondaryTextureId : textureId;
             surfaceTexture.updateTexImage();
             surfaceTexture.getTransformMatrix(matrix);
+            if (frontCameraActive && org.telegram.utils.settings.SharedSettings.roundVideoMirrorFront.get()) {
+                android.opengl.Matrix.translateM(matrix, 0, 0.5f, 0.5f, 0f);
+                android.opengl.Matrix.scaleM(matrix, 0, -1f, 1f, 1f);
+                android.opengl.Matrix.translateM(matrix, 0, -0.5f, -0.5f, 0f);
+            }
             long timestamp = surfaceTexture.getTimestamp();
             inputFrames++;
             long inputCount;
@@ -991,6 +997,10 @@ final class RoundVideoGlProcessor {
         int crossfadeMs = revealMs * 45 / 100;
         switchCrossfadeDurationNs = crossfadeMs * 1_000_000L;
         switchUnblurDurationNs = (revealMs - crossfadeMs) * 1_000_000L;
+    }
+
+    void setFrontCameraActive(boolean front) {
+        this.frontCameraActive = front;
     }
 
     private static int clamp(int value, int min, int max) {

@@ -1096,7 +1096,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     private VideoPlayerControlFrameLayout videoPlayerControlFrameLayout;
     private String lastControlFrameDuration;
     private Animator videoPlayerControlAnimator;
-    private boolean videoPlayerControlVisible = true;
+    private boolean videoPlayerControlVisible = false;
     private int[] videoPlayerCurrentTime = new int[2];
     private int[] videoPlayerTotalTime = new int[2];
     private SimpleTextView videoPlayerTime;
@@ -7754,8 +7754,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         showPhotoQualityHint(photoEntry.isHighQuality());
 
                         SharedConfig.photoHighQualityDefault = photoEntry.isHighQuality();
+                        org.telegram.utils.settings.SharedSettings.autoSendHighQuality.set(SharedConfig.photoHighQualityDefault);
                         final SharedPreferences prefs = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
-                        prefs.edit().putBoolean("photoHighQualityDefault", SharedConfig.photoHighQualityDefault).apply();
+                        prefs.edit().putBoolean("photoHighQualityDefault", SharedConfig.photoHighQualityDefault).commit();
                         return;
                     }
                 }
@@ -9654,6 +9655,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
     private void createVideoControlsInterface() {
         videoPlayerControlFrameLayout = new VideoPlayerControlFrameLayout(containerView.getContext());
+        videoPlayerControlFrameLayout.setVisibility(View.GONE);
+        videoPlayerControlFrameLayout.setAlpha(0f);
         containerView.addView(videoPlayerControlFrameLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.LEFT));
 
         final VideoPlayerSeekBar.SeekBarDelegate seekBarDelegate = new VideoPlayerSeekBar.SeekBarDelegate() {
@@ -11087,7 +11090,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     private void setVideoPlayerControlVisible(boolean visible, boolean animated) {
-        if (videoPlayerControlVisible != visible) {
+        if (videoPlayerControlFrameLayout == null) {
+            return;
+        }
+        boolean needsForceHide = !visible && (videoPlayerControlFrameLayout.getVisibility() != View.GONE || videoPlayerControlFrameLayout.getAlpha() != 0f);
+        if (videoPlayerControlVisible != visible || needsForceHide) {
 
             if (visible) {
                 bottomLayout.setTag(1);
@@ -11097,6 +11104,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
             if (videoPlayerControlAnimator != null) {
                 videoPlayerControlAnimator.cancel();
+                videoPlayerControlAnimator = null;
             }
             videoPlayerControlVisible = visible;
 
@@ -11114,8 +11122,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 anim.addListener(new AnimatorListenerAdapter() {
                     @Override
                     public void onAnimationEnd(Animator animation) {
-                        if (!visible) {
-                            videoPlayerControlFrameLayout.setVisibility(View.GONE);
+                        if (animation == videoPlayerControlAnimator) {
+                            videoPlayerControlAnimator = null;
+                            if (!visible) {
+                                videoPlayerControlFrameLayout.setVisibility(View.GONE);
+                            }
                         }
                     }
                 });
@@ -14089,6 +14100,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         checkActionBarStyle();
         bottomLayout.setVisibility(View.GONE);
         bottomLayout.setTag(0);
+        inPreview = false;
+        setVideoPlayerControlVisible(false, false);
         if (countView != null) {
             countView.updateShow(false, false);
         }
@@ -14679,6 +14692,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             } else {
                 bottomLayout.setVisibility(View.GONE);
                 bottomLayout.setTag(null);
+                setVideoPlayerControlVisible(false, false);
             }
             if (isInvoice) {
                 setItemVisible(masksItem, false, animated);
@@ -16059,6 +16073,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (isVideo && videoPath != null) {
             isStreaming = false;
             preparePlayer(null, videoPath, sendPhotoType == SELECT_TYPE_AVATAR && (!isLivePhoto || !isUnalivePhoto()) || isLivePhoto && !isUnalivePhoto(), false, editState.savedFilterState, isLivePhoto, livePhotoVideoOffset);
+        } else if (!isVideo || isLivePhoto) {
+            inPreview = false;
+            setVideoPlayerControlVisible(false, false);
         }
 
         if (!imagesArrLocals.isEmpty()) {
@@ -17579,11 +17596,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
                 WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM |
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
-            if (chatActivity != null && chatActivity.getCurrentEncryptedChat() != null ||
+            if (!org.telegram.utils.settings.SharedSettings.lotusBypassNoForwards.get() && (chatActivity != null && chatActivity.getCurrentEncryptedChat() != null ||
                 avatarsDialogId != 0 && MessagesController.getInstance(currentAccount).isPeerNoForwards(avatarsDialogId) ||
                 messageObject != null && (MessagesController.getInstance(currentAccount).isPeerNoForwards(messageObject.getDialogId()) ||
                 (messageObject.messageOwner != null && messageObject.messageOwner.noforwards)) || messageObject != null && messageObject.hasRevealedExtendedMedia() ||
-                isPageBlocksNoForwards(pageBlocksAdapter)
+                isPageBlocksNoForwards(pageBlocksAdapter))
             ) {
                 windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
                 AndroidUtilities.logFlagSecure();
@@ -21093,7 +21110,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         boolean forward = x >= width / 3 * 2;
         long current = getCurrentVideoPosition();
         long total = getVideoDuration();
-        return current != C.TIME_UNSET && total > 15 * 1000 && (!forward || total - current > 10000);
+        long seekStepMs = Math.max(5, org.telegram.utils.settings.SharedSettings.doubleTapSeekDuration.get()) * 1000L;
+        return current != C.TIME_UNSET && total > seekStepMs + 5000L && (!forward || total - current > seekStepMs);
     }
 
     long totalRewinding;
@@ -21107,18 +21125,19 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             int width = getContainerViewWidth();
             boolean forward = x >= width / 3 * 2;
             if (canDoubleTapSeekVideo(e)) {
+                long seekStepMs = Math.max(5, org.telegram.utils.settings.SharedSettings.doubleTapSeekDuration.get()) * 1000L;
                 long old = current;
                 if (x >= width / 3 * 2) {
-                    current += 10000;
+                    current += seekStepMs;
                 } else if (x < width / 3) {
-                    current -= 10000;
+                    current -= seekStepMs;
                 }
                 if (old != current) {
                     boolean apply = true;
                     if (current > total) {
                         current = total;
                     } else if (current < 0) {
-                        if (current < -9000) {
+                        if (current < -(seekStepMs - 1000L)) {
                             apply = false;
                         }
                         current = 0;
@@ -21126,7 +21145,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     if (apply) {
                         videoForwardDrawable.setOneShootAnimation(true);
                         videoForwardDrawable.setLeftSide(x < width / 3);
-                        videoForwardDrawable.addTime(10000);
+                        videoForwardDrawable.addTime(seekStepMs);
                         seekVideoOrWebTo(current);
                         containerView.invalidate();
                         videoPlayerSeekbar.setProgress(current / (float) total, true);
@@ -21869,6 +21888,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         //1GB
         if (originalSize > 1024L * 1024L * 1000L) {
             return compressionsCount - 1;
+        }
+        if (org.telegram.utils.settings.SharedSettings.autoSendHighQuality.get()) {
+            return Math.max(0, compressionsCount - 1);
         }
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         int compressionsCount = this.compressionsCount;
@@ -24083,6 +24105,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         public boolean dispatchKeyEvent(KeyEvent event) {
             int keyCode = event.getKeyCode();
             if (!muteVideo && sendPhotoType != SELECT_TYPE_AVATAR && isCurrentVideo && videoPlayer != null && event.getRepeatCount() == 0 && event.getAction() == KeyEvent.ACTION_DOWN && (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP || event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+                if (org.telegram.utils.settings.SharedSettings.unmuteVideoWithVolume.get() && videoPlayer.getVolume() <= 0.01f) {
+                    videoPlayer.setVolume(1.0f);
+                    return true;
+                }
                 videoPlayer.setVolume(1.0f);
             }
             return super.dispatchKeyEvent(event);

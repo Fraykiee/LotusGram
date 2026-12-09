@@ -1022,6 +1022,9 @@ public class MediaDataController extends BaseController {
                 });
             }
             maxCount = getMessagesController().maxRecentStickersCount;
+            if (org.telegram.utils.settings.SharedSettings.unlimitedRecentStickers.get()) {
+                maxCount = Math.max(maxCount, 500);
+            }
         }
         if (recentStickers[type].size() > maxCount || remove) {
             TLRPC.Document old = remove ? document : recentStickers[type].remove(recentStickers[type].size() - 1);
@@ -2097,6 +2100,9 @@ public class MediaDataController extends BaseController {
                             maxCount = getMessagesController().maxFaveStickersCount;
                         } else {
                             maxCount = getMessagesController().maxRecentStickersCount;
+            if (org.telegram.utils.settings.SharedSettings.unlimitedRecentStickers.get()) {
+                maxCount = Math.max(maxCount, 500);
+            }
                         }
                     }
                     database.beginTransaction();
@@ -5033,6 +5039,7 @@ public class MediaDataController extends BaseController {
                     List<ShortcutInfoCompat> currentShortcuts = ShortcutManagerCompat.getDynamicShortcuts(ApplicationLoader.applicationContext);
                     if (currentShortcuts != null && !currentShortcuts.isEmpty()) {
                         newShortcutsIds.add("compose");
+                        newShortcutsIds.add("lotus_ghost");
                         for (int a = 0; a < hintsFinal.size(); a++) {
                             TLRPC.TL_topPeer hint = hintsFinal.get(a);
                             newShortcutsIds.add("did3_" + MessageObject.getPeerId(hint.peer));
@@ -5069,6 +5076,27 @@ public class MediaDataController extends BaseController {
                 } else {
                     arrayList.add(shortcut);
                     if (shortcutsToUpdate.contains("compose")) {
+                        ShortcutManagerCompat.updateShortcuts(ApplicationLoader.applicationContext, arrayList);
+                    } else {
+                        ShortcutManagerCompat.addDynamicShortcuts(ApplicationLoader.applicationContext, arrayList);
+                    }
+                    arrayList.clear();
+                }
+
+                Intent ghostIntent = new Intent(ApplicationLoader.applicationContext, LaunchActivity.class);
+                ghostIntent.setAction("lotus_enter_ghost");
+                ShortcutInfoCompat ghostShortcut = new ShortcutInfoCompat.Builder(ApplicationLoader.applicationContext, "lotus_ghost")
+                        .setShortLabel(LocaleController.getString(R.string.LotusShortcutEnterGhost))
+                        .setLongLabel(LocaleController.getString(R.string.LotusShortcutEnterGhost))
+                        .setIcon(IconCompat.createWithResource(ApplicationLoader.applicationContext, R.drawable.shortcut_lotus_ghost))
+                        .setRank(1)
+                        .setIntent(ghostIntent)
+                        .build();
+                if (recreateShortcuts) {
+                    ShortcutManagerCompat.pushDynamicShortcut(ApplicationLoader.applicationContext, ghostShortcut);
+                } else {
+                    arrayList.add(ghostShortcut);
+                    if (shortcutsToUpdate.contains("lotus_ghost")) {
                         ShortcutManagerCompat.updateShortcuts(ApplicationLoader.applicationContext, arrayList);
                     } else {
                         ShortcutManagerCompat.addDynamicShortcuts(ApplicationLoader.applicationContext, arrayList);
@@ -5159,7 +5187,7 @@ public class MediaDataController extends BaseController {
                     ShortcutInfoCompat.Builder builder = new ShortcutInfoCompat.Builder(ApplicationLoader.applicationContext, id)
                             .setShortLabel(name)
                             .setLongLabel(name)
-                            .setRank(1 + a)
+                            .setRank(2 + a)
                             .setIntent(shortcutIntent);
                     if (SharedConfig.directShare) {
                         builder.setCategories(category);

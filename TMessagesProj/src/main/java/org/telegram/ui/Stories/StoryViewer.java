@@ -61,6 +61,7 @@ import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FileStreamLoadOperation;
 import org.telegram.messenger.ImageReceiver;
+import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -73,8 +74,10 @@ import org.telegram.messenger.video.VideoPlayerHolderBase;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
 import org.telegram.ui.ActionBar.AdjustPanLayoutHelper;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.utils.lotus.GhostController;
 import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.ChatMessageCell;
@@ -97,6 +100,7 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
     public boolean ATTACH_TO_FRAGMENT = true;
     public boolean ATTACHED_FRAGMENT_IS_EDGE_TO_EDGE = false;
     public boolean foundViewToClose = false;
+    private boolean lotusBypassGhostPrompt = false;
 
     public int allowScreenshotsCounter;
     public boolean allowScreenshots = true;
@@ -371,6 +375,39 @@ public class StoryViewer implements NotificationCenter.NotificationCenterDelegat
         if (!isContextSafe(context)) {
             doOnAnimationReadyRunnables.clear();
             return;
+        }
+        if (!lotusBypassGhostPrompt
+                && !GhostController.getInstance().isDontReadStories(account)
+                && GhostController.getInstance().getSuggestGhostForStories(account)) {
+            long selfId = UserConfig.getInstance(account).getClientUserId();
+            boolean isSelfOnly = (peerIds != null && peerIds.size() == 1 && peerIds.get(0) == selfId)
+                    || (storiesList != null && storiesList.dialogId == selfId)
+                    || (userStories != null && DialogObject.getPeerDialogId(userStories.peer) == selfId);
+            if (!isSelfOnly) {
+                doOnAnimationReadyRunnables.clear();
+                new AlertDialog.Builder(context)
+                        .setTitle(LocaleController.getString(R.string.LotusGhostTitle))
+                        .setMessage(LocaleController.getString(R.string.LotusGhostStoriesPrompt))
+                        .setPositiveButton(LocaleController.getString(R.string.LotusYes), (dialog, which) -> {
+                            GhostController.getInstance().markDialogReadForStories(account);
+                            lotusBypassGhostPrompt = true;
+                            try {
+                                open(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed);
+                            } finally {
+                                lotusBypassGhostPrompt = false;
+                            }
+                        })
+                        .setNegativeButton(LocaleController.getString(R.string.LotusNo), (dialog, which) -> {
+                            lotusBypassGhostPrompt = true;
+                            try {
+                                open(account, context, storyItem, peerIds, position, storiesList, userStories, placeProvider, reversed);
+                            } finally {
+                                lotusBypassGhostPrompt = false;
+                            }
+                        })
+                        .show();
+                return;
+            }
         }
         if (openCloseAnimator != null) {
             openCloseAnimator.cancel();

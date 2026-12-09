@@ -29,10 +29,15 @@ import com.google.android.gms.maps.model.LatLngBounds;
 import com.google.android.gms.maps.model.MapStyleOptions;
 import com.google.android.gms.maps.model.Marker;
 import com.google.android.gms.maps.model.MarkerOptions;
+import com.google.android.gms.maps.model.TileOverlay;
+import com.google.android.gms.maps.model.TileOverlayOptions;
+import com.google.android.gms.maps.model.UrlTileProvider;
 
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public class GoogleMapsProvider implements IMapsProvider {
@@ -94,27 +99,93 @@ public class GoogleMapsProvider implements IMapsProvider {
 
     public final static class GoogleMapImpl implements IMap {
         private GoogleMap googleMap;
+        private TileOverlay lotusBaseOverlay;
+        private TileOverlay lotusLabelsOverlay;
+        private int currentLotusMapType = MAP_TYPE_NORMAL;
+        private boolean currentLotusDark = false;
 
         private Map<Marker, GoogleMarker> implToAbsMarkerMap = new HashMap<>();
         private Map<Circle, GoogleCircle> implToAbsCircleMap = new HashMap<>();
 
         private GoogleMapImpl(GoogleMap googleMap) {
             this.googleMap = googleMap;
+            this.currentLotusDark = org.telegram.ui.ActionBar.Theme.isCurrentThemeDark();
+            applyLotusTileOverlay();
+        }
+
+        private void applyLotusTileOverlay() {
+            try {
+                if (lotusBaseOverlay != null) {
+                    lotusBaseOverlay.remove();
+                    lotusBaseOverlay = null;
+                }
+                if (lotusLabelsOverlay != null) {
+                    lotusLabelsOverlay.remove();
+                    lotusLabelsOverlay = null;
+                }
+                googleMap.setMapType(GoogleMap.MAP_TYPE_NONE);
+                final int type = currentLotusMapType;
+                final boolean dark = currentLotusDark;
+                UrlTileProvider baseProvider = new UrlTileProvider(256, 256) {
+                    @Override
+                    public URL getTileUrl(int x, int y, int zoom) {
+                        try {
+                            int maxTile = 1 << zoom;
+                            if (x < 0 || y < 0 || x >= maxTile || y >= maxTile || zoom > 19) {
+                                return null;
+                            }
+                            if (type == MAP_TYPE_SATELLITE || type == MAP_TYPE_HYBRID) {
+                                return new URL(String.format(Locale.US,
+                                        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%d/%d/%d",
+                                        zoom, y, x));
+                            }
+                            char sub = (char) ('a' + ((x + y) & 3));
+                            String stylePath = dark ? "dark_all" : "rastertiles/voyager";
+                            return new URL(String.format(Locale.US,
+                                    "https://%c.basemaps.cartocdn.com/%s/%d/%d/%d@2x.png",
+                                    sub, stylePath, zoom, x, y));
+                        } catch (Throwable ignore) {
+                            return null;
+                        }
+                    }
+                };
+                lotusBaseOverlay = googleMap.addTileOverlay(new TileOverlayOptions()
+                        .tileProvider(baseProvider)
+                        .zIndex(-2f)
+                        .fadeIn(true));
+
+                if (type == MAP_TYPE_HYBRID) {
+                    UrlTileProvider labelsProvider = new UrlTileProvider(256, 256) {
+                        @Override
+                        public URL getTileUrl(int x, int y, int zoom) {
+                            try {
+                                int maxTile = 1 << zoom;
+                                if (x < 0 || y < 0 || x >= maxTile || y >= maxTile || zoom > 19) {
+                                    return null;
+                                }
+                                char sub = (char) ('a' + ((x + y) & 3));
+                                return new URL(String.format(Locale.US,
+                                        "https://%c.basemaps.cartocdn.com/rastertiles/voyager_only_labels/%d/%d/%d@2x.png",
+                                        sub, zoom, x, y));
+                            } catch (Throwable ignore) {
+                                return null;
+                            }
+                        }
+                    };
+                    lotusLabelsOverlay = googleMap.addTileOverlay(new TileOverlayOptions()
+                            .tileProvider(labelsProvider)
+                            .zIndex(-1f)
+                            .fadeIn(true));
+                }
+            } catch (Throwable e) {
+                FileLog.e("GoogleMapsProvider.applyLotusTileOverlay", e);
+            }
         }
 
         @Override
         public void setMapType(int mapType) {
-            switch (mapType) {
-                case MAP_TYPE_NORMAL:
-                    googleMap.setMapType(GoogleMap.MAP_TYPE_NORMAL);
-                    break;
-                case MAP_TYPE_SATELLITE:
-                    googleMap.setMapType(GoogleMap.MAP_TYPE_SATELLITE);
-                    break;
-                case MAP_TYPE_HYBRID:
-                    googleMap.setMapType(GoogleMap.MAP_TYPE_HYBRID);
-                    break;
-            }
+            currentLotusMapType = mapType;
+            applyLotusTileOverlay();
         }
 
         @Override
@@ -186,6 +257,11 @@ public class GoogleMapsProvider implements IMapsProvider {
 
         @Override
         public void setMapStyle(IMapStyleOptions style) {
+            boolean wantDark = style != null || org.telegram.ui.ActionBar.Theme.isCurrentThemeDark();
+            if (currentLotusDark != wantDark) {
+                currentLotusDark = wantDark;
+                applyLotusTileOverlay();
+            }
             googleMap.setMapStyle(style == null ? null : ((GoogleMapStyleOptions) style).mapStyleOptions);
         }
 

@@ -745,7 +745,7 @@ public class ProfileActivity2 extends BaseFragment implements
 
         if (user != null) {
             title.setText(UserObject.getUserName(user));
-            if (self) {
+            if (self && !getMessagesController().isSelfOfflineForUi()) {
                 subtitle.setText(getString(R.string.Online));
             } else if (dialogId == UserObject.VERIFY) {
                 subtitle.setText(getString(R.string.VerifyCodesNotifications));

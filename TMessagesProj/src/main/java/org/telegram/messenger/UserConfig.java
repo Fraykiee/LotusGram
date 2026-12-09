@@ -19,14 +19,24 @@ import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 public class UserConfig extends BaseController {
 
     public static int selectedAccount;
-    public final static int MAX_ACCOUNT_DEFAULT_COUNT = 3;
-    public final static int MAX_ACCOUNT_COUNT = 4;
+    public final static int MAX_ACCOUNT_DEFAULT_COUNT = 200;
+    public final static int MAX_ACCOUNT_COUNT = 200;
+
+    private static final String LOTUS_SLOTS_PREFS = "lotus_account_slots";
+    private static final String LOTUS_SLOTS_KEY = "known_slots";
+    private static final String LOTUS_SLOTS_SEEDED_KEY = "seeded_v2";
+    private static final Object slotRegistryLock = new Object();
+    private static volatile boolean slotRegistryLoaded = false;
+    private static final boolean[] knownSlotActive = new boolean[MAX_ACCOUNT_COUNT];
 
     private final Object sync = new Object();
     private volatile boolean configLoaded;
@@ -99,10 +109,165 @@ public class UserConfig extends BaseController {
         return localInstance;
     }
 
-    public static int getActivatedAccountsCount() {
+    private static void ensureSlotRegistryLoaded() {
+        if (slotRegistryLoaded) {
+            return;
+        }
+        synchronized (slotRegistryLock) {
+            if (slotRegistryLoaded) {
+                return;
+            }
+            knownSlotActive[0] = true;
+            try {
+                Context ctx = ApplicationLoader.applicationContext;
+                if (ctx != null) {
+                    SharedPreferences prefs = ctx.getSharedPreferences(LOTUS_SLOTS_PREFS, Context.MODE_PRIVATE);
+                    boolean seeded = prefs.getBoolean(LOTUS_SLOTS_SEEDED_KEY, false);
+                    if (seeded) {
+                        Set<String> saved = prefs.getStringSet(LOTUS_SLOTS_KEY, null);
+                        if (saved != null) {
+                            for (String s : saved) {
+                                try {
+                                    int idx = Integer.parseInt(s);
+                                    if (idx >= 0 && idx < MAX_ACCOUNT_COUNT) {
+                                        knownSlotActive[idx] = true;
+                                    }
+                                } catch (Throwable ignore) {
+                                }
+                            }
+                        }
+                    } else {
+                        // One-time v2 scan: only register slots whose userconfigN.xml actually holds a logged-in user.
+                        // Prevents legacy empty userconfig1..199.xml files from booting 200 tgnet/SQLite engines at cold start!
+                        File dataDir = ctx.getApplicationInfo() != null && ctx.getApplicationInfo().dataDir != null
+                                ? new File(ctx.getApplicationInfo().dataDir, "shared_prefs")
+                                : null;
+                        if (dataDir != null && dataDir.isDirectory()) {
+                            File[] files = dataDir.listFiles();
+                            if (files != null) {
+                                for (File f : files) {
+                                    String name = f != null ? f.getName() : null;
+                                    if (name != null && name.startsWith("userconfig") && name.endsWith(".xml")) {
+                                        String numStr = name.substring("userconfig".length(), name.length() - 4);
+                                        if (!numStr.isEmpty()) {
+                                            try {
+                                                int idx = Integer.parseInt(numStr);
+                                                if (idx > 0 && idx < MAX_ACCOUNT_COUNT && xmlFileHasLoggedInUser(f)) {
+                                                    knownSlotActive[idx] = true;
+                                                }
+                                            } catch (Throwable ignore) {
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HashSet<String> toSave = new HashSet<>();
+                        for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
+                            if (knownSlotActive[a]) {
+                                toSave.add(String.valueOf(a));
+                            }
+                        }
+                        prefs.edit().putStringSet(LOTUS_SLOTS_KEY, toSave).putBoolean(LOTUS_SLOTS_SEEDED_KEY, true).apply();
+                    }
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+            slotRegistryLoaded = true;
+        }
+    }
+
+    private static boolean xmlFileHasLoggedInUser(File file) {
+        if (file == null || !file.isFile() || file.length() <= 0 || file.length() > 256 * 1024) {
+            return false;
+        }
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
+            int len = (int) file.length();
+            byte[] buf = new byte[len];
+            int read = 0;
+            while (read < len) {
+                int r = fis.read(buf, read, len - read);
+                if (r <= 0) break;
+                read += r;
+            }
+            String content = new String(buf, 0, read, java.nio.charset.StandardCharsets.UTF_8);
+            int keyIdx = content.indexOf("name=\"user\"");
+            if (keyIdx < 0) {
+                return false;
+            }
+            int gt = content.indexOf('>', keyIdx);
+            int end = gt >= 0 ? content.indexOf("</string>", gt) : -1;
+            return gt >= 0 && end > gt + 4;
+        } catch (Throwable ignore) {
+            return false;
+        }
+    }
+
+    public static boolean hasKnownSlot(int account) {
+        if (account < 0 || account >= MAX_ACCOUNT_COUNT) {
+            return false;
+        }
+        if (account == 0 || account == selectedAccount) {
+            return true;
+        }
+        ensureSlotRegistryLoaded();
+        if (knownSlotActive[account]) {
+            return true;
+        }
+        UserConfig inst = Instance[account];
+        return inst != null && inst.isClientActivated();
+    }
+
+    public static void markSlotKnown(int account, boolean active) {
+        if (account < 0 || account >= MAX_ACCOUNT_COUNT) {
+            return;
+        }
+        ensureSlotRegistryLoaded();
+        boolean changed;
+        synchronized (slotRegistryLock) {
+            boolean target = active || account == 0;
+            changed = knownSlotActive[account] != target;
+            knownSlotActive[account] = target;
+            if (changed && ApplicationLoader.applicationContext != null) {
+                HashSet<String> toSave = new HashSet<>();
+                for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
+                    if (knownSlotActive[a]) {
+                        toSave.add(String.valueOf(a));
+                    }
+                }
+                ApplicationLoader.applicationContext
+                        .getSharedPreferences(LOTUS_SLOTS_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putStringSet(LOTUS_SLOTS_KEY, toSave)
+                        .putBoolean(LOTUS_SLOTS_SEEDED_KEY, true)
+                        .apply();
+            }
+        }
+    }
+
+    public static int[] getKnownActiveSlots() {
+        ensureSlotRegistryLoaded();
         int count = 0;
         for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-            if (AccountInstance.getInstance(a).getUserConfig().isClientActivated()) {
+            if (hasKnownSlot(a)) {
+                count++;
+            }
+        }
+        int[] result = new int[count];
+        int idx = 0;
+        for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
+            if (hasKnownSlot(a)) {
+                result[idx++] = a;
+            }
+        }
+        return result;
+    }
+
+    public static int getActivatedAccountsCount() {
+        int count = 0;
+        for (int a : getKnownActiveSlots()) {
+            if (getInstance(a).isClientActivated()) {
                 count++;
             }
         }
@@ -114,8 +279,9 @@ public class UserConfig extends BaseController {
     }
 
     public static boolean hasPremiumOnAccounts() {
-        for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-            if (AccountInstance.getInstance(a).getUserConfig().isClientActivated() && AccountInstance.getInstance(a).getUserConfig().getUserConfig().isPremium()) {
+        for (int a : getKnownActiveSlots()) {
+            UserConfig uc = getInstance(a);
+            if (uc.isClientActivated() && uc.isPremium()) {
                 return true;
             }
         }
@@ -123,7 +289,7 @@ public class UserConfig extends BaseController {
     }
 
     public static int getMaxAccountCount() {
-        return hasPremiumOnAccounts() ? 5 : 3;
+        return MAX_ACCOUNT_COUNT;
     }
 
     public int getNewMessageId() {
@@ -232,7 +398,7 @@ public class UserConfig extends BaseController {
     }
 
     public static boolean isValidAccount(int num) {
-         return num >= 0 && num < UserConfig.MAX_ACCOUNT_COUNT && getInstance(num).isClientActivated();
+         return hasKnownSlot(num) && getInstance(num).isClientActivated();
     }
 
     public boolean isClientActivated() {
@@ -265,6 +431,11 @@ public class UserConfig extends BaseController {
             currentUser = user;
             clientUserId = user.id;
             checkPremiumSelf(oldUser, user);
+        }
+        markSlotKnown(currentAccount, user != null);
+        if (user != null) {
+            ImageLoader.ensureAccountDelegateIfReady(currentAccount);
+            MediaController.ensureAccountObserversIfReady(currentAccount);
         }
     }
 
@@ -375,6 +546,9 @@ public class UserConfig extends BaseController {
             if (currentUser != null) {
                 checkPremiumSelf(null, currentUser);
                 clientUserId = currentUser.id;
+                markSlotKnown(currentAccount, true);
+            } else if (currentAccount != 0 && currentAccount != selectedAccount) {
+                markSlotKnown(currentAccount, false);
             }
             configLoaded = true;
         }
@@ -496,9 +670,10 @@ public class UserConfig extends BaseController {
         lastContactsSyncTime = (int) (System.currentTimeMillis() / 1000) - 23 * 60 * 60;
         lastHintsSyncTime = (int) (System.currentTimeMillis() / 1000) - 25 * 60 * 60;
         resetSavedPassword();
+        markSlotKnown(currentAccount, false);
         boolean hasActivated = false;
-        for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
-            if (AccountInstance.getInstance(a).getUserConfig().isClientActivated()) {
+        for (int a : getKnownActiveSlots()) {
+            if (getInstance(a).isClientActivated()) {
                 hasActivated = true;
                 break;
             }
@@ -586,7 +761,7 @@ public class UserConfig extends BaseController {
 
     public static ArrayList<Long> getLoggedInAccountIds() {
         ArrayList<Long> ids = new ArrayList<>();
-        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
+        for (int account : getKnownActiveSlots()) {
             UserConfig config = UserConfig.getInstance(account);
             if (config.isClientActivated()) {
                 ids.add(config.getClientUserId());
@@ -631,8 +806,10 @@ public class UserConfig extends BaseController {
     }
 
     public static int getProductionAccount() {
-        for (int i = -1; i < MAX_ACCOUNT_COUNT; ++i) {
-            final int account = i < 0 ? selectedAccount : i;
+        if (getInstance(selectedAccount).isClientActivated() && !ConnectionsManager.getInstance(selectedAccount).isTestBackend()) {
+            return selectedAccount;
+        }
+        for (int account : getKnownActiveSlots()) {
             if (getInstance(account).isClientActivated() && !ConnectionsManager.getInstance(account).isTestBackend())
                 return account;
         }

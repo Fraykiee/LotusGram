@@ -26,12 +26,12 @@ public final class RoundVideoProgressView extends FrameLayout {
 
     private float progress;
 
-    /** Creates a round-video progress view matching the legacy camera ring. */
+    /** Creates a round-video progress view matching the clean borderless camera ring. */
     public RoundVideoProgressView(Context context) {
         super(context);
         strokeWidth = AndroidUtilities.dp(3);
-        ringInset = AndroidUtilities.dp(5) + strokeWidth * 0.5f;
-        configureStroke(backgroundPaint, 0.20f);
+        ringInset = strokeWidth * 0.5f;
+        configureStroke(backgroundPaint, 0f);
         configureStroke(progressPaint, 1f);
         setWillNotDraw(false);
     }
@@ -52,14 +52,15 @@ public final class RoundVideoProgressView extends FrameLayout {
     @Override
     protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
-        arcBounds.set(
-                ringInset,
-                ringInset,
-                getWidth() - ringInset,
-                getHeight() - ringInset
-        );
-        canvas.drawOval(arcBounds, backgroundPaint);
-        canvas.drawArc(arcBounds, -90f, progress * 360f, false, progressPaint);
+        if (progress > 0f) {
+            arcBounds.set(
+                    ringInset,
+                    ringInset,
+                    getWidth() - ringInset,
+                    getHeight() - ringInset
+            );
+            canvas.drawArc(arcBounds, -90f, progress * 360f, false, progressPaint);
+        }
     }
 
     private static void configureStroke(Paint paint, float alpha) {

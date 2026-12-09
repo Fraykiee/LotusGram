@@ -863,13 +863,20 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         actionBar.setItemsBackgroundColor(Theme.ACTION_BAR_WHITE_SELECTOR_COLOR, false);
         actionBar.setItemsColor(Color.WHITE, false);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setTitleRightMargin(dp(70));
+        actionBar.setTitleRightMargin(dp(116));
+        org.telegram.ui.ActionBar.ActionBarMenu secretMenu = actionBar.createMenu();
+        org.telegram.ui.ActionBar.ActionBarMenuItem lotusSaveItem = secretMenu.addItem(1001, R.drawable.msg_download);
+        if (lotusSaveItem.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams) {
+            ((android.view.ViewGroup.MarginLayoutParams) lotusSaveItem.getLayoutParams()).rightMargin = dp(52);
+        }
         containerView.addView(actionBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
                     closePhoto(true, false);
+                } else if (id == 1001 && currentMessageObject != null) {
+                    org.telegram.utils.lotus.LotusTtlMediaSaver.saveMessageMediaAsync(parentActivity, currentAccount, currentMessageObject, true, true);
                 }
             }
         });
@@ -1565,8 +1572,18 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             FileLog.e(e);
         }
 
+        boolean allowLotusCapture = org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get()
+                || org.telegram.utils.settings.SharedSettings.lotusBypassNoForwards.get();
+        if (allowLotusCapture) {
+            windowLayoutParams.flags &= ~WindowManager.LayoutParams.FLAG_SECURE;
+        } else {
+            windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        }
         WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
         wm.addView(windowView, windowLayoutParams);
+        if (org.telegram.utils.settings.SharedSettings.lotusSaveTtlMedia.get() && currentMessageObject != null) {
+            org.telegram.utils.lotus.LotusTtlMediaSaver.saveMessageMediaAsync(parentActivity, currentAccount, currentMessageObject, true, false);
+        }
         secretDeleteTimer.invalidate();
         isVisible = true;
 

@@ -61,10 +61,7 @@ public abstract class UniversalFragment extends BaseFragment {
                 );
             }
         };
-        if (!useSimpleActionBar()) {
-            // simple screens: the sectioned list draws the screen background itself
-            ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray);
-        }
+        ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray);
 
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick) {
             @Override

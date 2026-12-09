@@ -381,8 +381,8 @@ public class ReactionsLayoutInBubble {
                 button.height = dp(26);
             }
 
-            if (currentX + button.width > availableWidth) {
-                reactionLineWidths.add(currentX);
+            if (currentX > 0 && currentX + button.width > availableWidth) {
+                reactionLineWidths.add(Math.max(0, currentX - dp(4)));
                 currentX = 0;
                 currentY += button.height + dp(4);
                 lineOffset++;
@@ -395,7 +395,7 @@ public class ReactionsLayoutInBubble {
                 maxWidth = currentX;
             }
         }
-        reactionLineWidths.add(currentX);
+        reactionLineWidths.add(Math.max(0, currentX - dp(4)));
         if (gravity == Gravity.RIGHT && !reactionButtons.isEmpty()) {
             int fromP = 0;
             int startY = reactionButtons.get(0).y;
@@ -406,6 +406,7 @@ public class ReactionsLayoutInBubble {
                         reactionButtons.get(k).x += thisLineOffset;
                     }
                     fromP = i;
+                    startY = reactionButtons.get(i).y;
                 }
             }
             int last = reactionButtons.size() - 1;

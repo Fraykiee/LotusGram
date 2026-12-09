@@ -27,6 +27,7 @@ import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.ui.Components.lotus.LotusExpressiveEffects;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -73,6 +74,26 @@ public class SeekBar {
     private long lastUpdateTime;
     private View parentView;
     private float alpha = 1f;
+    private float lastObservedProgress = -1f;
+    private long lastProgressAdvanceMs;
+    private float waveFactor;
+    private long lastWaveFrameNs;
+
+    private float updateWaveFactor() {
+        long now = SystemClock.elapsedRealtime();
+        boolean active = !pressed && !selected && lastObservedProgress >= 0f && (now - lastProgressAdvanceMs) < 1200L;
+        long nowNs = System.nanoTime();
+        float dt = lastWaveFrameNs != 0L ? Math.min(0.05f, (nowNs - lastWaveFrameNs) / 1_000_000_000f) : 0.016f;
+        lastWaveFrameNs = nowNs;
+        float target = active ? 1f : 0f;
+        if (Math.abs(waveFactor - target) > 0.005f) {
+            float step = dt / 0.22f;
+            waveFactor = active ? Math.min(1f, waveFactor + step) : Math.max(0f, waveFactor - step);
+        } else {
+            waveFactor = target;
+        }
+        return waveFactor;
+    }
 
     public SeekBar(View parent) {
         if (paint == null) {
@@ -147,6 +168,10 @@ public class SeekBar {
     }
 
     public void setProgress(float progress) {
+        if (lastObservedProgress >= 0f && progress > lastObservedProgress + 1e-6f && Math.abs(progress - lastObservedProgress) < 0.1f) {
+            lastProgressAdvanceMs = SystemClock.elapsedRealtime();
+        }
+        lastObservedProgress = progress;
         thumbProgress = progress;
         thumbX = (int) Math.ceil((width - thumbWidth) * thumbProgress);
         if (thumbX < 0) {
@@ -200,17 +225,43 @@ public class SeekBar {
         if (alpha < 1) {
             canvas.saveLayerAlpha(0, 0, width, height, (int) (255 * alpha), Canvas.ALL_SAVE_FLAG);
         }
-        rect.set(thumbWidth / 2, height / 2 - lineHeight / 2, width - thumbWidth / 2, height / 2 + lineHeight / 2);
-        paint.setColor(selected ? backgroundSelectedColor : backgroundColor);
-        drawProgressBar(canvas, rect, paint);
-        if (bufferedProgress > 0) {
-            paint.setColor(selected ? backgroundSelectedColor : cacheColor);
-            rect.set(thumbWidth / 2, height / 2 - lineHeight / 2, thumbWidth / 2 + bufferedProgress * (width - thumbWidth), height / 2 + lineHeight / 2);
+        float trackLeft = thumbWidth / 2f;
+        float fullRight = width - thumbWidth / 2f;
+        float progressRight = trackLeft + (pressed ? draggingThumbX : thumbX);
+        float wf = !selected ? updateWaveFactor() : 0f;
+        float splitLeft = (wf > 0.01f && progressRight > trackLeft)
+                ? Math.min(fullRight, AndroidUtilities.lerp(trackLeft, progressRight + AndroidUtilities.dpf2(2.0f), wf))
+                : trackLeft;
+
+        rect.set(splitLeft, height / 2f - lineHeight / 2f, fullRight, height / 2f + lineHeight / 2f);
+        if (rect.right > rect.left) {
+            paint.setColor(selected ? backgroundSelectedColor : backgroundColor);
             drawProgressBar(canvas, rect, paint);
         }
-        rect.set(thumbWidth / 2, height / 2 - lineHeight / 2, thumbWidth / 2 + (pressed ? draggingThumbX : thumbX), height / 2 + lineHeight / 2);
+        if (bufferedProgress > 0) {
+            float bufRight = trackLeft + bufferedProgress * (width - thumbWidth);
+            if (bufRight > splitLeft) {
+                paint.setColor(selected ? backgroundSelectedColor : cacheColor);
+                rect.set(splitLeft, height / 2f - lineHeight / 2f, bufRight, height / 2f + lineHeight / 2f);
+                drawProgressBar(canvas, rect, paint);
+            }
+        }
+        rect.set(trackLeft, height / 2f - lineHeight / 2f, progressRight, height / 2f + lineHeight / 2f);
         paint.setColor(progressColor);
-        drawProgressBar(canvas, rect, paint);
+        if (wf > 0.01f && rect.width() > AndroidUtilities.dp(6)) {
+            float waveEnd = Math.max(rect.left, rect.right - AndroidUtilities.dpf2(2.0f) * wf);
+            float phase = ((SystemClock.elapsedRealtime() % 2000L) / 2000f) * (float) (Math.PI * 2.0);
+            LotusExpressiveEffects.drawWavyLine(
+                    canvas, rect.left, waveEnd, height / 2f,
+                    Math.max(AndroidUtilities.dpf2(2.4f), Math.min(AndroidUtilities.dpf2(3.4f), lineHeight)),
+                    AndroidUtilities.dpf2(1.8f) * wf, AndroidUtilities.dp(24), phase, paint
+            );
+            if (parentView != null) {
+                parentView.postInvalidateOnAnimation();
+            }
+        } else {
+            drawProgressBar(canvas, rect, paint);
+        }
         paint.setColor(circleColor);
 
         int newRad = AndroidUtilities.dp(pressed ? 8 : 6);

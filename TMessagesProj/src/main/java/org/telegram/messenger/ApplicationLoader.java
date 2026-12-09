@@ -214,8 +214,10 @@ public class ApplicationLoader extends Application {
 
                     boolean isSlow = isConnectionSlow();
                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        ConnectionsManager.getInstance(a).checkConnection();
-                        FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                        if (ConnectionsManager.hasInstance(a)) {
+                            ConnectionsManager.getInstance(a).checkConnection();
+                            FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                        }
                     }
                 }
             };
@@ -248,13 +250,19 @@ public class ApplicationLoader extends Application {
 
         SharedConfig.loadConfig();
         SharedPrefsHelper.init(applicationContext);
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
+        // Load slot 0 first so UserConfig.selectedAccount is initialized before resolving active slots
+        UserConfig.getInstance(0).loadConfig();
+        int[] activeAccounts = UserConfig.getKnownActiveSlots();
+        for (int a : activeAccounts) {
             UserConfig.getInstance(a).loadConfig();
-            MessagesController.getInstance(a);
-            if (a == 0) {
-                SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
-            } else {
-                ConnectionsManager.getInstance(a);
+            boolean activeSlot = a == 0 || a == UserConfig.selectedAccount || UserConfig.getInstance(a).isClientActivated();
+            if (activeSlot) {
+                MessagesController.getInstance(a);
+                if (a == 0) {
+                    SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
+                } else {
+                    ConnectionsManager.getInstance(a);
+                }
             }
             TLRPC.User user = UserConfig.getInstance(a).getCurrentUser();
             if (user != null) {
@@ -271,11 +279,14 @@ public class ApplicationLoader extends Application {
         }
 
         MediaController.getInstance();
-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
-            ContactsController.getInstance(a).checkAppAccount();
-            DownloadController.getInstance(a);
+        for (int a : activeAccounts) {
+            if (a == 0 || a == UserConfig.selectedAccount || UserConfig.getInstance(a).isClientActivated()) {
+                ContactsController.getInstance(a).checkAppAccount();
+                DownloadController.getInstance(a);
+            }
         }
         BillingController.getInstance().startConnection();
+        org.telegram.utils.lotus.LotusWsProxyServer.getInstance().syncWithSetting();
         // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
         // frame does not wait for it.
         AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(() -> {
@@ -369,6 +380,11 @@ public class ApplicationLoader extends Application {
         LauncherIconController.tryFixLauncherIconIfNeeded();
         ProxyRotationController.init();
 
+        AndroidUtilities.runOnUIThread(() ->
+                org.telegram.utils.lotus.LotusBadgesController.getInstance().syncIfNeeded(false), 1800);
+        AndroidUtilities.runOnUIThread(() ->
+                org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance().initLazyAsync(), 1200);
+
         //if (BuildConfig.DEBUG_PRIVATE_VERSION) {
         //    Choreographer60FpsContent.getInstance().addFrameCallback(debugEverySecondChecks, 1);
         //}
@@ -380,19 +396,28 @@ public class ApplicationLoader extends Application {
 
     public static void startPushService() {
         SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
-        boolean enabled;
+        boolean legacyPush;
         if (preferences.contains("pushService")) {
-            enabled = preferences.getBoolean("pushService", true);
+            legacyPush = preferences.getBoolean("pushService", true);
         } else {
-            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false);
+            legacyPush = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false);
         }
-        if (enabled) {
+        boolean lotusBackground = org.telegram.utils.settings.SharedSettings.backgroundService.get();
+        if (lotusBackground || legacyPush) {
+            if (NotificationsService.isRunningForMode(lotusBackground)) {
+                return;
+            }
             try {
-                applicationContext.startService(new Intent(applicationContext, NotificationsService.class));
+                Intent intent = new Intent(applicationContext, NotificationsService.class);
+                if (lotusBackground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    applicationContext.startForegroundService(intent);
+                } else {
+                    applicationContext.startService(intent);
+                }
             } catch (Throwable ignore) {
 
             }
-        } else {
+        } else if (NotificationsService.isRunning()) {
             applicationContext.stopService(new Intent(applicationContext, NotificationsService.class));
         }
     }
@@ -738,5 +763,21 @@ public class ApplicationLoader extends Application {
     }
     public File getDownloadedUpdateFile() {
         return null;
+    }
+
+    private android.content.res.Resources lotusAppWrappedResources;
+    private android.content.res.Resources lotusAppLastBaseResources;
+
+    @Override
+    public android.content.res.Resources getResources() {
+        android.content.res.Resources base = super.getResources();
+        if (base == null || applicationContext == null || org.telegram.utils.lotus.LotusIconPackManager.isDefaultPackFast()) {
+            return base;
+        }
+        if (lotusAppWrappedResources == null || lotusAppLastBaseResources != base) {
+            lotusAppLastBaseResources = base;
+            lotusAppWrappedResources = org.telegram.utils.lotus.LotusIconPackManager.getInstance().wrapResources(base);
+        }
+        return lotusAppWrappedResources;
     }
 }

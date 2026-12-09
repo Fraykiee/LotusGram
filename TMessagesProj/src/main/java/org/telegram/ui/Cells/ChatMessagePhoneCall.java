@@ -56,7 +56,7 @@ class ChatMessagePhoneCall {
             maxWidth = dp(10);
         }
 
-        String time = LocaleController.getInstance().getFormatterDay().format((long) (messageObject.messageOwner.date) * 1000);
+        String time = LocaleController.getInstance().getFormatterMessageDay().format((long) (messageObject.messageOwner.date) * 1000);
         final boolean isMissed, isBusy, video;
         final int duration;
         final ArrayList<TLRPC.Peer> other_participants;

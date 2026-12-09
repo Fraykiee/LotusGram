@@ -47,6 +47,14 @@ android {
     }
 
     signingConfigs {
+        def lotusLocalProps = new Properties()
+        def lotusLocalFile = rootProject.file("local.properties")
+        if (lotusLocalFile.exists()) {
+            lotusLocalFile.withInputStream { lotusLocalProps.load(it) }
+        }
+        def customStorePath = lotusLocalProps.getProperty("LOTUS_RELEASE_STORE_FILE", "")
+        def customStoreFile = customStorePath ? file(customStorePath) : null
+
         debug {
             storeFile file("../TMessagesProj/config/release.keystore")
             storePassword RELEASE_STORE_PASSWORD
@@ -55,10 +63,17 @@ android {
         }
 
         release {
-            storeFile file("../TMessagesProj/config/release.keystore")
-            storePassword RELEASE_STORE_PASSWORD
-            keyAlias RELEASE_KEY_ALIAS
-            keyPassword RELEASE_KEY_PASSWORD
+            if (customStoreFile != null && customStoreFile.exists()) {
+                storeFile customStoreFile
+                storePassword lotusLocalProps.getProperty("LOTUS_RELEASE_STORE_PASSWORD", RELEASE_STORE_PASSWORD)
+                keyAlias lotusLocalProps.getProperty("LOTUS_RELEASE_KEY_ALIAS", RELEASE_KEY_ALIAS)
+                keyPassword lotusLocalProps.getProperty("LOTUS_RELEASE_KEY_PASSWORD", RELEASE_KEY_PASSWORD)
+            } else {
+                storeFile file("../TMessagesProj/config/release.keystore")
+                storePassword RELEASE_STORE_PASSWORD
+                keyAlias RELEASE_KEY_ALIAS
+                keyPassword RELEASE_KEY_PASSWORD
+            }
         }
     }
 
@@ -73,7 +88,7 @@ android {
             debuggable true
             jniDebuggable true
             signingConfig signingConfigs.debug
-            applicationIdSuffix ".web"
+            applicationIdSuffix ".beta"
             minifyEnabled false
             multiDexEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../TMessagesProj/proguard-rules.pro'
@@ -84,7 +99,7 @@ android {
             debuggable false
             jniDebuggable false
             signingConfig signingConfigs.release
-            applicationIdSuffix ".web"
+            applicationIdSuffix ".beta"
             minifyEnabled true
             shrinkResources true
             multiDexEnabled true
@@ -105,7 +120,7 @@ android {
     productFlavors {
         afat {
             ndk {
-                abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
+                abiFilters "armeabi-v7a", "arm64-v8a"
             }
             sourceSets.standalone {
                 manifest.srcFile '../TMessagesProj/config/release/AndroidManifest_standalone.xml'

@@ -1,46 +1,111 @@
-## Telegram messenger for Android
+<p align="center">
+  <img src="TMessagesProj/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="108" alt="LotusGram">
+</p>
 
-[Telegram](https://telegram.org) is a messaging app with a focus on speed and security. It’s superfast, simple and free.
-This repo contains the official source code for [Telegram App for Android](https://play.google.com/store/apps/details?id=org.telegram.messenger).
+<h1 align="center">LotusGram</h1>
 
-## Creating your Telegram Application
+<p align="center">
+  A privacy-focused, expressive third-party Telegram client for Android,<br>
+  built on the <a href="https://github.com/TelegramMessenger/Telegram-Android">official Telegram for Android sources</a>.
+</p>
 
-We welcome all developers to use our API and source code to create applications on our platform.
-There are several things we require from **all developers** for the moment.
+<p align="center">
+  <a href="https://github.com/TelegramMessenger/Telegram-Android"><img src="https://img.shields.io/badge/Telegram_Base-13.4.4_(7407)-2AABEE?style=flat-square&logo=telegram&logoColor=white" alt="Telegram Base"></a>
+  <a href="https://developer.android.com"><img src="https://img.shields.io/badge/Android-6.0%2B_(API_23--36)-2EB88B?style=flat-square&logo=android&logoColor=white" alt="Android"></a>
+  <a href="https://github.com/Fraykiee/LotusGram/releases"><img src="https://img.shields.io/badge/Releases-GitHub-E974B4?style=flat-square&logo=github&logoColor=white" alt="Releases"></a>
+  <a href="https://github.com/Fraykiee/LotusGram/issues"><img src="https://img.shields.io/badge/Issues-Report-9C5BFF?style=flat-square" alt="Issues"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-5D7DF5?style=flat-square" alt="License"></a>
+</p>
 
-1. [**Obtain your own api_id**](https://core.telegram.org/api/obtaining_api_id) for your application.
-2. Please **do not** use the name Telegram for your app — or make sure your users understand that it is unofficial.
-3. Kindly **do not** use our standard logo (white paper plane in a blue circle) as your app's logo.
-3. Please study our [**security guidelines**](https://core.telegram.org/mtproto/security_guidelines) and take good care of your users' data and privacy.
-4. Please remember to publish **your** code too in order to comply with the licences.
+---
 
-### API, Protocol documentation
+## What it adds
 
-Telegram API manuals: https://core.telegram.org/api
+LotusGram extends the official client with a dedicated settings hub (`LotusGram Settings`) featuring live status chips and modular enhancements across privacy, media, and interface design:
 
-MTproto protocol manuals: https://core.telegram.org/mtproto
+- **Ghost Mode** — granular stealth controls (global or per-account overrides) to suppress message read receipts, story views, online presence, and typing indicators. Supports per-option state locking, scheduled delayed send to mask online activity, silent-by-default messaging, and pre-open story prompts.
+- **Spy Mode** — local preservation of deleted messages, full chat-style message edit history, and event-driven media attachment prefetching with a dedicated **Saved Deleted Items** archive viewer (search, media category tabs, preview, jump-to-chat, and one-tap chat purge), exact outgoing read timestamps, cached last-seen times, and per-dialog exclusions.
+- **Filters & Local Shadowban** — client-side keyword and regex message filtering in private and group chats, automatic Zalgo/combining-mark stripping, hiding messages from blocked users, and one-tap local sender shadowbans.
+- **Expressive Appearance & Modern Player** — Material You (Monet) dynamic palettes, pure AMOLED theme, spring-physics screen transitions, predictive card swipe-back, customizable bubble/avatar/sticker geometry, and a fullscreen music player with ambient cover glow, beat-reactive effects, and synced lyrics.
+- **Camera & Round Video** — selectable capture engine (`Camera2`, `CameraX`, or `Camera1`), seamless front/back crossfade switching during circular video recording, floating `1x / 2x / 5x` zoom presets, video stabilization, configurable resolution/FPS/bitrate, and bundled RNNoise microphone suppression.
+- **Chats, Speed & Utilities** — separate incoming/outgoing double-tap and swipe actions, compact horizontal quick-action message dock, parallel download/upload speed boost (`Fast` / `Ultra`), default HD media sending, profile Peer ID / Datacenter / estimated registration date, server-side community badges (`dev` / `test` / `sup`), persistent background connection daemon, and portable JSON settings backup/restore.
 
-### Compilation Guide
+## Build Targets
 
-**Note**: In order to support [reproducible builds](https://core.telegram.org/reproducible-builds), this repo contains dummy release.keystore,  google-services.json and filled variables inside BuildVars.java. Before publishing your own APKs please make sure to replace all these files with your own.
+| Module | Application ID | Description | Flavors & ABIs |
+|--------|----------------|-------------|----------------|
+| `:TMessagesProj_App` | `org.fraykiee.lotusgram` | Standard client build with Firebase Cloud Messaging (`.beta` suffix in debug) | `afat`, `bundleAfat` (`armeabi-v7a`, `arm64-v8a`) |
+| `:TMessagesProj_AppStandalone` | `org.fraykiee.lotusgram.web` | Direct standalone distribution build without Play Store restrictions | `afat` (`armeabi-v7a`, `arm64-v8a`) |
 
-You will require Android Studio 2025.1.4, Android NDK 27.2.12479018 and Android SDK 36.
+## Building
 
-1. Clone the Telegram source code with its submodules:
+### Requirements
+
+- Android Studio (compatible with Android Gradle Plugin `9.5.2`) or JDK 17+ from the command line
+- Android SDK `36` (`buildToolsVersion 36.0.0`)
+- Android NDK `27.2.12479018` and CMake `3.22.1`
+
+### Steps
+
+1. Clone the repository with shallow submodules:
    ```bash
-   git clone --recursive --shallow-submodules https://github.com/DrKLO/Telegram.git Telegram
+   git clone --recursive --shallow-submodules https://github.com/Fraykiee/LotusGram.git
    ```
-   In case you forgot the `--recursive` flag, change to the `Telegram` directory and run:
+   If you cloned without `--recursive`, initialize submodules inside the project directory:
    ```bash
-   git submodule init && git submodule update --init --recursive --depth=1
+   git submodule update --init --recursive --depth=1
    ```
-2. Copy your release.keystore into TMessagesProj/config
-3. Fill out RELEASE_KEY_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_STORE_PASSWORD in gradle.properties to access your  release.keystore
-4.  Go to https://console.firebase.google.com/, create two android apps with application IDs org.telegram.messenger and org.telegram.messenger.beta, turn on firebase messaging and download google-services.json, which should be copied to the same folder as TMessagesProj.
-5. Open the project in the Studio (note that it should be opened, NOT imported).
-6. Fill out values in TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java – there’s a link for each of the variables showing where and which data to obtain.
-7. You are ready to compile Telegram.
+2. Obtain your own `APP_ID` and `APP_HASH` at <https://core.telegram.org/api/obtaining_api_id> and fill out your credentials in [`TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java`](TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java). Do not distribute public builds using third-party API keys.
+3. Place your signing keystore at `TMessagesProj/config/release.keystore` and configure `RELEASE_KEY_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_STORE_PASSWORD` in [`gradle.properties`](gradle.properties). If you change `APP_PACKAGE`, generate matching `google-services.json` files in the [Firebase Console](https://console.firebase.google.com/).
+4. Build the APK from Android Studio or via Gradle:
+   ```bash
+   ./gradlew :TMessagesProj_App:assembleAfatDebug
+   ```
+   For release or standalone builds:
+   ```bash
+   ./gradlew :TMessagesProj_App:assembleAfatRelease
+   ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone
+   ```
+   Compiled APKs (`app.apk`) are placed under `<module>/build/outputs/apk/`.
 
-### Localization
+## Localization
 
-We moved all translations to https://translations.telegram.org/en/android/. Please use it.
+Upstream strings are maintained on the [official Telegram translation platform](https://translations.telegram.org/en/android/). LotusGram-specific strings ship with built-in English (`values`) and Russian (`values-ru`) localizations under `TMessagesProj/src/main/res/`.
+
+## Developers
+
+<table align="center">
+  <tr>
+    <td align="center" width="160">
+      <a href="https://github.com/Fraykiee">
+        <img src="https://avatars.githubusercontent.com/u/237289911?v=4" width="76" alt="Fraykiee" /><br />
+        <sub><b>Fraykiee</b></sub>
+      </a><br />
+      <sub>Lead Developer</sub>
+    </td>
+    <td align="center" width="160">
+      <a href="https://github.com/Merestik">
+        <img src="https://avatars.githubusercontent.com/u/215521892?v=4" width="76" alt="Merestik" /><br />
+        <sub><b>Merestik</b></sub>
+      </a><br />
+      <sub>Developer</sub>
+    </td>
+    <td align="center" width="160">
+      <a href="https://github.com/slowenjoyshow">
+        <img src="https://avatars.githubusercontent.com/u/302188375?v=4" width="76" alt="Ivan Krastcev" /><br />
+        <sub><b>Ivan Krastcev</b></sub>
+      </a><br />
+      <sub>Developer</sub>
+    </td>
+  </tr>
+</table>
+
+## Credits
+
+- [Telegram for Android](https://github.com/TelegramMessenger/Telegram-Android) — official base client, MTProto implementation, and native modules
+- [exteraGram](https://github.com/exteraSquad/exteraGram) — ecosystem and design inspiration
+- [AndroidX CameraX](https://developer.android.com/training/camerax) & [Media3](https://github.com/androidx/media) — camera and media pipelines
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE) in accordance with the [Telegram API Terms of Service](https://core.telegram.org/api/terms).

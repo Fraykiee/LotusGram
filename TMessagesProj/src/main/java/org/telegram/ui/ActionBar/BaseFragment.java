@@ -308,7 +308,7 @@ public abstract class BaseFragment {
             if (useFadeDrawableForActionBar() && header != null) {
                 header.setBackground(simpleGlass.createActionBarFadeDrawable(header));
             }
-            BaseFragmentSimpleGlass.setListViewParams(listViewForSimpleGlass, getSimpleGlassTopInset(), mSystemInsets.bottom, ActionBar.getCurrentActionBarHeight(), 0);
+            BaseFragmentSimpleGlass.setListViewParams(listViewForSimpleGlass, getSimpleGlassTopInset(), mSystemInsets.bottom, getSimpleGlassTopPadding(), 0);
 
             if (drawEdgeNavigationBar()) {
                 navigationBarFadeView = new View(context);
@@ -682,6 +682,9 @@ public abstract class BaseFragment {
         isPaused = false;
         if (actionBar != null) {
             actionBar.onResume();
+        }
+        if (fragmentView != null && AndroidUtilities.hasCustomLotusFont()) {
+            AndroidUtilities.applyLotusFontToViewTree(fragmentView);
         }
         if (getLastStoryViewer() != null) {
             getLastStoryViewer().onResume();
@@ -1579,6 +1582,11 @@ public abstract class BaseFragment {
     private ViewGroup listViewForSimpleGlass;
 
     @Nullable
+    protected int getSimpleGlassTopPadding() {
+        int extra = (simpleActionBar != null && !TextUtils.isEmpty(simpleActionBar.getSubtitle())) ? dp(10) : dp(2);
+        return ActionBar.getCurrentActionBarHeight() + extra;
+    }
+
     protected RecyclerListView getListViewForSimpleGlass() {
         return null;
     }
@@ -1722,7 +1730,7 @@ public abstract class BaseFragment {
         final Insets insets = AndroidUtilities.getDefaultWindowInsets(windowInsets, false);
         mSystemInsets = insets;
         if (listViewForSimpleGlass != null) {
-            BaseFragmentSimpleGlass.setListViewParams(listViewForSimpleGlass, getSimpleGlassTopInset(), mSystemInsets.bottom, ActionBar.getCurrentActionBarHeight(), 0);
+            BaseFragmentSimpleGlass.setListViewParams(listViewForSimpleGlass, getSimpleGlassTopInset(), mSystemInsets.bottom, getSimpleGlassTopPadding(), 0);
         }
         if (navigationBarFadeView != null) {
             final int visibility = mSystemInsets.bottom >= dp(40) ? View.VISIBLE : View.GONE;

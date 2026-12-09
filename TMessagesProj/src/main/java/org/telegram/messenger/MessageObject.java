@@ -88,6 +88,7 @@ import org.telegram.ui.Components.TranscribeButton;
 import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Components.URLSpanBotCommand;
 import org.telegram.utils.twidget.WidgetMedia;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.ui.Components.URLSpanBrowser;
 import org.telegram.ui.Components.URLSpanMono;
 import org.telegram.ui.Components.URLSpanNoUnderline;
@@ -359,6 +360,7 @@ public class MessageObject {
     private int generatedWithMinSize;
     private float generatedWithDensity;
     private boolean generatedWithCompactMode;
+    private boolean generatedWithWideChannel;
     private float generatedWithFontSize;
     public boolean wasJustSent;
     public boolean isBotPendingDraft;
@@ -2116,6 +2118,9 @@ public class MessageObject {
                 paint = Theme.chat_msgTextPaint;
             }
             int[] emojiOnly = allowsBigEmoji() ? new int[1] : null;
+            if (SharedSettings.filterZalgo.get() && messageText instanceof String) {
+                messageText = org.telegram.utils.lotus.LotusTextUtils.filterZalgo((String) messageText);
+            }
             messageText = Emoji.replaceEmoji(messageText, paint.getFontMetricsInt(), false, emojiOnly);
             messageText = replaceAnimatedEmoji(messageText, paint.getFontMetricsInt());
             if (emojiOnly != null && emojiOnly[0] > 1) {
@@ -3825,9 +3830,28 @@ public class MessageObject {
 
     public boolean translated = false;
     public boolean summarized = false;
+    private String lotusAppliedTranslation;
     public boolean updateTranslation(boolean force) {
         boolean replyUpdated = replyMessageObject != null && replyMessageObject != this && replyMessageObject.updateTranslation(force);
         TranslateController translateController = MessagesController.getInstance(currentAccount).getTranslateController();
+        final org.telegram.utils.lotus.LotusTranslatorController.InlineTranslation lotusTr =
+                org.telegram.utils.lotus.LotusTranslatorController.hasInstance() && messageOwner != null
+                        ? org.telegram.utils.lotus.LotusTranslatorController.getInstance().getActiveInlineTranslation(currentAccount, getDialogId(), getId())
+                        : null;
+        if (lotusTr != null && messageOwner != null && !TextUtils.isEmpty(lotusTr.text)) {
+            if (translated && !summarized && !force && TextUtils.equals(lotusAppliedTranslation, lotusTr.text)) {
+                return replyUpdated || false;
+            }
+            messageOwner.translatedText = lotusTr.toTextWithEntities();
+            messageOwner.translatedToLanguage = lotusTr.toLang;
+            translated = true;
+            summarized = false;
+            lotusAppliedTranslation = lotusTr.text;
+            captionTranslated = false;
+            applyNewText(lotusTr.text);
+            generateCaption();
+            return replyUpdated || true;
+        }
         final TLRPC.TL_textWithEntities translatedText = messageOwner != null ? (messageOwner.voiceTranscriptionOpen ? messageOwner.translatedVoiceTranscription : messageOwner.translatedText) : null;
         final TLRPC.TL_textWithEntities summarizedText = messageOwner != null && messageOwner.summarizedOpen ? messageOwner.summaryText : null;
         final TLRPC.TL_textWithEntities summarizeTranslatedText = messageOwner != null && messageOwner.summarizedOpen ? messageOwner.translatedSummaryText : null;
@@ -3886,6 +3910,7 @@ public class MessageObject {
         } else if (messageOwner != null && (force || translated || summarized)) {
             translated = false;
             summarized = false;
+            lotusAppliedTranslation = null;
             if (type == TYPE_ARTICLE) {
                 generateLayout(null);
             } else {
@@ -7083,7 +7108,7 @@ public class MessageObject {
             // A rich message fills its max width, so any change of it must regenerate the layout
             // (e.g. a Fold's inner tablet chat pane is only ~18dp wider than its cover screen).
             final int tolerance = type == TYPE_ARTICLE ? 0 : dp(52);
-            if (Math.abs(generatedWithMinSize - newMinSize) > tolerance || generatedWithDensity != AndroidUtilities.density || generatedWithFontSize != newFontSize || generatedWithCompactMode != isCompactMode()) {
+            if (Math.abs(generatedWithMinSize - newMinSize) > tolerance || generatedWithDensity != AndroidUtilities.density || generatedWithFontSize != newFontSize || generatedWithCompactMode != isCompactMode() || generatedWithWideChannel != isWideChannelPost()) {
                 layoutCreated = false;
             }
         }
@@ -7100,6 +7125,9 @@ public class MessageObject {
                 paint = Theme.chat_msgTextPaint;
             }
             int[] emojiOnly = allowsBigEmoji() ? new int[1] : null;
+            if (SharedSettings.filterZalgo.get() && messageText instanceof String) {
+                messageText = org.telegram.utils.lotus.LotusTextUtils.filterZalgo((String) messageText);
+            }
             messageText = Emoji.replaceEmoji(messageText, paint.getFontMetricsInt(), false, emojiOnly);
             messageText = replaceAnimatedEmoji(messageText, paint.getFontMetricsInt());
             if (emojiOnly != null && emojiOnly[0] > 1) {
@@ -8653,6 +8681,9 @@ public class MessageObject {
     }
 
     public boolean needDrawShareButton() {
+        if (isWideChannelPost() || SharedSettings.hideShareButton.get()) {
+            return false;
+        }
         if (isRepostPreview) {
             return false;
         }
@@ -8773,13 +8804,17 @@ public class MessageObject {
         generatedWithDensity = AndroidUtilities.density;
         generatedWithFontSize = Theme.chat_msgTextPaint != null ? Theme.chat_msgTextPaint.getTextSize() : 0;
         generatedWithCompactMode = isCompactMode();
+        generatedWithWideChannel = isWideChannelPost();
         // compact mode: incoming messages span the whole chat with 16dp on each side
         final boolean compactIn = generatedWithCompactMode && !isOutOwner();
+        final boolean wideChannelIn = generatedWithWideChannel && !isOutOwner();
         final int compactSideMenuWidth = sideMenuEnabled ? dp(ChatActivity.SIDE_MENU_WIDTH) : 0;
         if (hasCode && !isSaved) {
             maxWidth = generatedWithMinSize - dp(45 + 15);
             if (compactIn) {
                 maxWidth = generatedWithMinSize - dp(COMPACT_IN_HORIZONTAL_PADDING * 2) - compactSideMenuWidth;
+            } else if (wideChannelIn) {
+                maxWidth = generatedWithMinSize - dp(38) - compactSideMenuWidth;
             } else if (sideMenuEnabled) {
                 maxWidth -= dp(64);
             } else if (needDrawAvatarInternal() && !isOutOwner() && !messageOwner.isThreadMessage) {
@@ -8800,6 +8835,11 @@ public class MessageObject {
         }
         if (maxWidth == 0 && compactIn) {
             maxWidth = generatedWithMinSize - dp(COMPACT_IN_HORIZONTAL_PADDING * 2) - compactSideMenuWidth;
+            if (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaGame) {
+                maxWidth -= dp(10);
+            }
+        } else if (maxWidth == 0 && wideChannelIn) {
+            maxWidth = generatedWithMinSize - dp(38) - compactSideMenuWidth;
             if (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaGame) {
                 maxWidth -= dp(10);
             }
@@ -10415,6 +10455,18 @@ public class MessageObject {
 
     // cached: checked while drawing, and a message doesn't change its dialog
     private byte agentBotDialog; // 0 unknown, 1 no, 2 yes
+
+    public boolean isWideChannelPost() {
+        if (!SharedSettings.wideChannelPosts.get() || messageOwner == null) {
+            return false;
+        }
+        final long dialogId = getDialogId();
+        if (dialogId < 0) {
+            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+            return chat != null && ChatObject.isChannelAndNotMegaGroup(chat);
+        }
+        return false;
+    }
 
     public boolean isCompactMode() {
         if (SharedConfig.compactMode) {

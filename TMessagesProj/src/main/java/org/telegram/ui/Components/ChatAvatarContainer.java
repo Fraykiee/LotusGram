@@ -67,6 +67,7 @@ import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.Stories.StoriesUtilities;
 import org.telegram.ui.TopicsFragment;
 import org.telegram.ui.community.CommunityArrowDrawable;
+import org.telegram.utils.lotus.LotusBadgesController;
 
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -919,12 +920,13 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
     private boolean rightDrawableIsScamOrVerified = false;
     private boolean rightDrawableIsScam = false;
+    private boolean rightDrawableIsLotusBadge = false;
     private String rightDrawableContentDescription = null;
     private String rightDrawable2ContentDescription = null;
 
     public void setTitleIcons(Drawable leftIcon, Drawable mutedIcon) {
         titleTextView.setLeftDrawable(leftIcon);
-        if (!rightDrawableIsScamOrVerified && !rightDrawableIsScam) {
+        if (!rightDrawableIsScamOrVerified && !rightDrawableIsScam && !rightDrawableIsLotusBadge) {
             if (mutedIcon != null) {
                 rightDrawable2ContentDescription = getString(R.string.NotificationsMuted);
             } else {
@@ -959,6 +961,22 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
         }
         titleTextView.setText(value);
         rightDrawableIsScam = false;
+        rightDrawableIsLotusBadge = false;
+        titleTextView.setRightDrawable2OnClick(null);
+        LotusBadgesController.BadgeInfo lotusBadge = null;
+        Drawable lotusBadgeDrawable = null;
+        if (!scam && !fake && !spam && parentFragment != null) {
+            TLRPC.User curUser = parentFragment.getCurrentUser();
+            TLRPC.Chat curChat = parentFragment.getCurrentChat();
+            if (curUser != null && !UserObject.isUserSelf(curUser)) {
+                lotusBadge = LotusBadgesController.getInstance().getBadgeForUser(curUser.id);
+            } else if (curChat != null) {
+                lotusBadge = LotusBadgesController.getInstance().getBadgeForChat(curChat.id);
+            }
+            if (lotusBadge != null) {
+                lotusBadgeDrawable = LotusBadgesController.getInstance().getBadgeDrawable(lotusBadge, 20);
+            }
+        }
         if (scam || fake || spam) {
             rightDrawableIsScam = true;
             final int type = scam ? ScamDrawable.TYPE_SCAM : fake ? ScamDrawable.TYPE_FAKE : ScamDrawable.TYPE_SPAM;
@@ -970,6 +988,13 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
                 rightDrawable2ContentDescription = getString(type == ScamDrawable.TYPE_SPAM ? R.string.SpamBadge : R.string.ScamMessage);
                 rightDrawableIsScamOrVerified = true;
             }
+        } else if (lotusBadgeDrawable != null) {
+            titleTextView.setRightDrawable2(lotusBadgeDrawable);
+            final LotusBadgesController.BadgeInfo finalLotusBadge = lotusBadge;
+            titleTextView.setRightDrawable2OnClick(v -> LotusBadgesController.showBadgeDialog(parentFragment, finalLotusBadge));
+            rightDrawableIsLotusBadge = true;
+            rightDrawableIsScamOrVerified = false;
+            rightDrawable2ContentDescription = lotusBadge.title;
         } else if (verified) {
             verifiedBackground = getResources().getDrawable(R.drawable.verified_area).mutate();
             ThemeBind.drawableColorFilter(this, verifiedBackground, Theme.key_profile_verifiedBackground, resourcesProvider, PorterDuff.Mode.MULTIPLY);
@@ -979,7 +1004,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
             titleTextView.setRightDrawable2(verifiedDrawable);
             rightDrawableIsScamOrVerified = true;
             rightDrawable2ContentDescription = getString(R.string.AccDescrVerified);
-        } else if (titleTextView.getRightDrawable2() instanceof ScamDrawable) {
+        } else if (titleTextView.getRightDrawable2() instanceof ScamDrawable || titleTextView.getRightDrawable2() != null) {
             titleTextView.setRightDrawable2(null);
             rightDrawableIsScamOrVerified = false;
             rightDrawable2ContentDescription = null;
@@ -1529,7 +1554,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
             for (int a = 0; a < info.participants.participants.size(); a++) {
                 TLRPC.ChatParticipant participant = info.participants.participants.get(a);
                 TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(participant.user_id);
-                if (user != null && user.status != null && (user.status.expires > currentTime || user.id == UserConfig.getInstance(currentAccount).getClientUserId()) && user.status.expires > 10000) {
+                if (user != null && user.status != null && (user.status.expires > currentTime || (user.id == UserConfig.getInstance(currentAccount).getClientUserId() && !MessagesController.getInstance(currentAccount).isSelfOfflineForUi())) && user.status.expires > 10000) {
                     onlineCount++;
                 }
             }

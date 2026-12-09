@@ -18,6 +18,7 @@ import android.view.animation.DecelerateInterpolator;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.MessageDrawable;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.lotus.LotusExpressiveEffects;
 
 public class MediaActionDrawable extends Drawable {
 
@@ -37,6 +38,25 @@ public class MediaActionDrawable extends Drawable {
     public static final int ICON_CANCEL_PERCENT = 13;
     public static final int ICON_CANCEL_FILL = 14;
     public static final int ICON_UPDATE = 15;
+    public static final int ICON_LOTUS_PLUGIN = 16;
+
+    private static Drawable lotusPluginFileIcon;
+
+    private static Drawable getLotusPluginFileIcon() {
+        if (lotusPluginFileIcon == null) {
+            try {
+                Drawable d = androidx.core.content.ContextCompat.getDrawable(
+                        org.telegram.messenger.ApplicationLoader.applicationContext,
+                        org.telegram.messenger.R.drawable.ic_lotus_plugin_file
+                );
+                if (d != null) {
+                    lotusPluginFileIcon = d.mutate();
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return lotusPluginFileIcon;
+    }
 
     private TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     public Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -470,7 +490,7 @@ public class MediaActionDrawable extends Drawable {
                     alpha = 0;
                 }
                 rotation = 0;
-            } else if (nextIcon == ICON_UPDATE || nextIcon == ICON_PLAY || nextIcon == ICON_PAUSE || nextIcon == ICON_FILE || nextIcon == ICON_GIF || nextIcon == ICON_SECRETCHECK || nextIcon == ICON_FIRE || nextIcon == ICON_CHECK) {
+            } else if (nextIcon == ICON_UPDATE || nextIcon == ICON_PLAY || nextIcon == ICON_PAUSE || nextIcon == ICON_FILE || nextIcon == ICON_LOTUS_PLUGIN || nextIcon == ICON_GIF || nextIcon == ICON_SECRETCHECK || nextIcon == ICON_FIRE || nextIcon == ICON_CHECK) {
                 float progress;
                 float backProgress;
                 if (nextIcon == ICON_CHECK) {
@@ -557,15 +577,29 @@ public class MediaActionDrawable extends Drawable {
             }
             if ((currentIcon == ICON_CANCEL || currentIcon == ICON_CANCEL_FILL || currentIcon == ICON_NONE && (nextIcon == ICON_CANCEL_FILL || nextIcon == ICON_CANCEL)) && alpha != 0) {
                 float rad = Math.max(4, 360 * animatedDownloadProgress);
-                int diff = AndroidUtilities.dp(isMini ? 2 : 4);
+                int diff = AndroidUtilities.dp(isMini ? 2 : 4.5f);
                 rect.set(bounds.left + diff, bounds.top + diff, bounds.right - diff, bounds.bottom - diff);
 
+                boolean wavy = !isMini && animatedDownloadProgress > 0.01f && animatedDownloadProgress < 0.995f;
                 if (currentIcon == ICON_CANCEL_FILL || currentIcon == ICON_NONE && nextIcon == ICON_CANCEL_FILL) {
                     paint.setAlpha((int) (alpha * 0.15f * overrideAlpha));
-                    canvas.drawArc(rect, 0, 360, false, paint);
+                    if (wavy && rad < 344f) {
+                        float gapDeg = 10f;
+                        float rem = 360f - rad - gapDeg * 2f;
+                        if (rem > 2f) {
+                            canvas.drawArc(rect, downloadRadOffset + rad + gapDeg, rem, false, paint);
+                        }
+                    } else if (!wavy) {
+                        canvas.drawArc(rect, 0, 360, false, paint);
+                    }
                     paint.setAlpha(alpha);
                 }
-                canvas.drawArc(rect, downloadRadOffset, rad, false, paint);
+                if (wavy) {
+                    float phase = (float) Math.toRadians(downloadRadOffset * 0.6f);
+                    LotusExpressiveEffects.drawWavyArc(canvas, rect, downloadRadOffset, rad, 8, AndroidUtilities.dpf2(1.05f), phase, paint);
+                } else {
+                    canvas.drawArc(rect, downloadRadOffset, rad, false, paint);
+                }
             }
             if (progressScale != 1.0f) {
                 canvas.restore();
@@ -584,9 +618,14 @@ public class MediaActionDrawable extends Drawable {
                 applyShaderMatrix(false);
                 paint.setAlpha((int) (alpha * overrideAlpha));
                 float rad = Math.max(4, 360 * animatedDownloadProgress);
-                int diff = AndroidUtilities.dp(isMini ? 2 : 4);
+                int diff = AndroidUtilities.dp(isMini ? 2 : 4.5f);
                 rect.set(bounds.left + diff, bounds.top + diff, bounds.right - diff, bounds.bottom - diff);
-                canvas.drawArc(rect, downloadRadOffset, rad, false, paint);
+                if (!isMini && animatedDownloadProgress > 0.01f && animatedDownloadProgress < 0.995f) {
+                    float phase = (float) Math.toRadians(downloadRadOffset * 0.6f);
+                    LotusExpressiveEffects.drawWavyArc(canvas, rect, downloadRadOffset, rad, 8, AndroidUtilities.dpf2(1.05f), phase, paint);
+                } else {
+                    canvas.drawArc(rect, downloadRadOffset, rad, false, paint);
+                }
             }
         }
 
@@ -626,6 +665,11 @@ public class MediaActionDrawable extends Drawable {
             nextDrawable = Theme.chat_gifIcon;
         } else if (currentIcon == ICON_GIF) {
             previousDrawable = Theme.chat_gifIcon;
+        }
+        if (nextIcon == ICON_LOTUS_PLUGIN) {
+            nextDrawable = getLotusPluginFileIcon();
+        } else if (currentIcon == ICON_LOTUS_PLUGIN) {
+            previousDrawable = getLotusPluginFileIcon();
         }
 
 

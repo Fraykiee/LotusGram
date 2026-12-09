@@ -1252,6 +1252,14 @@ public class Theme {
                 return getString(R.string.ThemeDay);
             } else if ("Night".equals(name)) {
                 return getString(R.string.ThemeNight);
+            } else if ("AMOLED".equals(name)) {
+                return getString(R.string.ThemeAmoled);
+            } else if ("Monet Day".equals(name)) {
+                return getString(R.string.ThemeMonetDay);
+            } else if ("Monet Night".equals(name)) {
+                return getString(R.string.ThemeMonetNight);
+            } else if ("Monet AMOLED".equals(name)) {
+                return getString(R.string.ThemeMonetAmoled);
             }
             return info != null ? info.title : name;
         }
@@ -1288,6 +1296,9 @@ public class Theme {
         }
 
         public int getPreviewInColor() {
+            if (isMonet()) {
+                return MonetThemeHelper.getPreviewInColor(isDark(), MonetThemeHelper.isAmoledAsset(assetName));
+            }
             if (firstAccentIsDefault && currentAccentId == DEFALT_THEME_ACCENT_ID) {
                 return 0xffffffff;
             }
@@ -1295,6 +1306,9 @@ public class Theme {
         }
 
         public int getPreviewOutColor() {
+            if (isMonet()) {
+                return MonetThemeHelper.getPreviewOutColor(isDark(), MonetThemeHelper.isAmoledAsset(assetName));
+            }
             if (firstAccentIsDefault && currentAccentId == DEFALT_THEME_ACCENT_ID) {
                 return 0xfff0fee0;
             }
@@ -1302,6 +1316,9 @@ public class Theme {
         }
 
         public int getPreviewBackgroundColor() {
+            if (isMonet()) {
+                return MonetThemeHelper.getPreviewBackgroundColor(isDark(), MonetThemeHelper.isAmoledAsset(assetName));
+            }
             if (firstAccentIsDefault && currentAccentId == DEFALT_THEME_ACCENT_ID) {
                 return 0xffcfd9e3;
             }
@@ -1364,13 +1381,19 @@ public class Theme {
             return defaultAccentCount != 0;
         }
 
+        public boolean isMonet() {
+            return MonetThemeHelper.isMonetAsset(assetName);
+        }
+
         public boolean isDark() {
             if (isDark != UNKNOWN) {
                 return isDark == DARK;
             }
-            if ("Dark Blue".equals(name) || "Night".equals(name)) {
+            if ("Dark Blue".equals(name) || "Night".equals(name) || "AMOLED".equals(name)
+                    || "Monet Night".equals(name) || "Monet AMOLED".equals(name)) {
                 isDark = DARK;
-            } else if ("Blue".equals(name) || "Arctic Blue".equals(name) || "Day".equals(name)) {
+            } else if ("Blue".equals(name) || "Arctic Blue".equals(name) || "Day".equals(name)
+                    || "Monet Day".equals(name)) {
                 isDark = LIGHT;
             }
             if (isDark == UNKNOWN) {
@@ -3672,9 +3695,9 @@ public class Theme {
         ThemeInfo themeInfo = new ThemeInfo();
         themeInfo.name = "Blue";
         themeInfo.assetName = "bluebubbles.attheme";
-        themeInfo.previewBackgroundColor = 0xff95beec;
+        themeInfo.previewBackgroundColor = 0xff517da2;
         themeInfo.previewInColor = 0xffffffff;
-        themeInfo.previewOutColor = 0xffd0e6ff;
+        themeInfo.previewOutColor = 0xffeffedd;
         themeInfo.firstAccentIsDefault = true;
         themeInfo.currentAccentId = DEFALT_THEME_ACCENT_ID;
         themeInfo.sortIndex = 1;
@@ -3791,12 +3814,47 @@ public class Theme {
         themes.add(themeInfo);
         themesDict.put("Night", themeInfo);
 
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "AMOLED";
+        themeInfo.assetName = "amoled.attheme";
+        themeInfo.previewBackgroundColor = 0xff000000;
+        themeInfo.previewInColor = 0xff191919;
+        themeInfo.previewOutColor = 0xff3e88f7;
+        themeInfo.sortIndex = 6;
+        themeInfo.setAccentColorOptions(
+                new int[] { 0xff3e88f7, 0xff4ab5d3, 0xff4ab841, 0xffd95576, 0xffe27d2b, 0xff936cda, 0xffd04336, 0xffe8ae1c, 0xff7988a3 }
+        );
+        sortAccents(themeInfo);
+        themes.add(themeInfo);
+        themesDict.put("AMOLED", themeInfo);
+
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "Monet Day";
+        themeInfo.assetName = MonetThemeHelper.MONET_DAY_ASSET;
+        themeInfo.sortIndex = 7;
+        themes.add(themeInfo);
+        themesDict.put("Monet Day", themeInfo);
+
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "Monet Night";
+        themeInfo.assetName = MonetThemeHelper.MONET_NIGHT_ASSET;
+        themeInfo.sortIndex = 8;
+        themes.add(themeInfo);
+        themesDict.put("Monet Night", themeInfo);
+
+        themeInfo = new ThemeInfo();
+        themeInfo.name = "Monet AMOLED";
+        themeInfo.assetName = MonetThemeHelper.MONET_AMOLED_ASSET;
+        themeInfo.sortIndex = 9;
+        themes.add(themeInfo);
+        themesDict.put("Monet AMOLED", themeInfo);
+
         String themesString = themeConfig.getString("themes2", null);
 
         int remoteVersion = themeConfig.getInt("remote_version", 0);
         int appRemoteThemesVersion = 1;
         if (remoteVersion == appRemoteThemesVersion) {
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            for (int a : UserConfig.getKnownActiveSlots()) {
                 remoteThemesHash[a] = themeConfig.getLong("2remoteThemesHash" + (a != 0 ? a : ""), 0);
                 lastLoadingThemesTime[a] = themeConfig.getInt("lastLoadingThemesTime" + (a != 0 ? a : ""), 0);
             }
@@ -4229,10 +4287,13 @@ public class Theme {
     }
 
     public static boolean canStartHolidayAnimation() {
-        return canStartHolidayAnimation;
+        return org.telegram.utils.settings.SharedSettings.forceSnow.get() || canStartHolidayAnimation;
     }
 
     public static int getEventType() {
+        if (org.telegram.utils.settings.SharedSettings.forceSnow.get()) {
+            return 0;
+        }
         Calendar calendar = Calendar.getInstance();
         calendar.setTimeInMillis(System.currentTimeMillis());
         int monthOfYear = calendar.get(Calendar.MONTH);
@@ -4252,6 +4313,14 @@ public class Theme {
     }
 
     public static Drawable getCurrentHolidayDrawable() {
+        if (org.telegram.utils.settings.SharedSettings.forceSnow.get()) {
+            if (dialogs_holidayDrawable == null) {
+                dialogs_holidayDrawable = ApplicationLoader.applicationContext.getResources().getDrawable(R.drawable.newyear);
+                dialogs_holidayDrawableOffsetX = -dp(3);
+                dialogs_holidayDrawableOffsetY = -dp(-7);
+            }
+            return dialogs_holidayDrawable;
+        }
         if ((System.currentTimeMillis() - lastHolidayCheckTime) >= 60 * 1000) {
             lastHolidayCheckTime = System.currentTimeMillis();
             Calendar calendar = Calendar.getInstance();
@@ -5425,7 +5494,7 @@ public class Theme {
                     SharedPreferences preferences = MessagesController.getGlobalMainSettings();
                     SharedPreferences.Editor editor = preferences.edit();
                     editor.putString("theme", themeInfo.getKey());
-                    editor.apply();
+                    editor.commit();
                 }
                 String[] wallpaperLink = new String[1];
                 if (themeInfo.assetName != null) {
@@ -5553,7 +5622,7 @@ public class Theme {
                     SharedPreferences preferences = MessagesController.getGlobalMainSettings();
                     SharedPreferences.Editor editor = preferences.edit();
                     editor.putString("theme", themeInfo.getKey());
-                    editor.apply();
+                    editor.commit();
                 }
                 String[] wallpaperLink = new String[1];
                 Runnable next = () -> {
@@ -5868,6 +5937,46 @@ public class Theme {
         if (accent != null) {
             gradientIcons = accent.fillAccentColors(currentColorsNoAccent, colors);
         }
+        if (currentTheme != null && "Blue".equals(currentTheme.name)) {
+            int barColor = 0xFF517DA2;
+            if (accent != null && accent.accentColor != 0 && currentTheme.currentAccentId != DEFALT_THEME_ACCENT_ID) {
+                barColor = ColorUtils.blendARGB(accent.accentColor, Color.BLACK, 0.14f);
+            }
+            colors.put(key_actionBarDefault, barColor);
+            colors.put(key_actionBarDefaultTitle, 0xFFFFFFFF);
+            colors.put(key_actionBarDefaultIcon, 0xFFFFFFFF);
+            colors.put(key_actionBarDefaultSubtitle, 0xFFD2E5F5);
+            colors.put(key_actionBarDefaultSearch, 0xFFFFFFFF);
+            colors.put(key_actionBarDefaultSearchPlaceholder, 0xB3FFFFFF);
+            colors.put(key_actionBarDefaultSelector, 0x26FFFFFF);
+            colors.put(key_actionBarDefaultArchived, ColorUtils.blendARGB(barColor, 0xFF7B8794, 0.45f));
+            colors.put(key_actionBarDefaultArchivedTitle, 0xFFFFFFFF);
+            colors.put(key_actionBarDefaultArchivedIcon, 0xFFFFFFFF);
+            colors.put(key_actionBarDefaultArchivedSearch, 0xFFFFFFFF);
+            colors.put(key_actionBarDefaultArchivedSearchPlaceholder, 0xB3FFFFFF);
+            colors.put(key_avatar_backgroundActionBarBlue, barColor);
+            colors.put(key_avatar_actionBarIconBlue, 0xFFFFFFFF);
+            colors.put(key_avatar_subtitleInProfileBlue, 0xFFD2E5F5);
+            colors.put(key_chats_menuTopBackground, barColor);
+            colors.put(key_chats_menuTopBackgroundCats, barColor);
+            colors.put(key_telegram_color_dialogsLogo, barColor);
+            if (accent == null || currentTheme.currentAccentId == DEFALT_THEME_ACCENT_ID) {
+                colors.put(key_chat_outBubble, 0xFFEFFEDD);
+                colors.put(key_chat_outBubbleGradient1, 0);
+                colors.put(key_chat_outBubbleGradient2, 0);
+                colors.put(key_chat_outBubbleGradient3, 0);
+                colors.put(key_chat_outBubbleSelected, 0xFFD9F7C5);
+                colors.put(key_chat_outTimeText, 0xFF55A552);
+                colors.put(key_chat_outTimeSelectedText, 0xFF478E45);
+                colors.put(key_chat_outSentCheck, 0xFF55A552);
+                colors.put(key_chat_outSentCheckRead, 0xFF55A552);
+                colors.put(key_chat_outSentCheckSelected, 0xFF478E45);
+                colors.put(key_chat_outViews, 0xFF55A552);
+                colors.put(key_chat_outViewsSelected, 0xFF478E45);
+                colors.put(key_chat_outReplyLine, 0xFF55A552);
+                colors.put(key_chat_outReplyNameText, 0xFF3E8E3B);
+            }
+        }
         applyCalculatedTableColors(currentColorsNoAccent, colors, currentTheme.isDark());
         applyCalculatedArticleCodeColors(currentColorsNoAccent, colors, currentTheme.isDark());
         shouldDrawGradientIcons = gradientIcons;
@@ -6148,7 +6257,7 @@ public class Theme {
         editor.commit();
 
         if (full) {
-            for (int b = 0; b < 5; b++) {
+            for (int b = 0; b < 6; b++) {
                 String key;
                 switch (b) {
                     case 0:
@@ -6164,8 +6273,11 @@ public class Theme {
                         key = "Day";
                         break;
                     case 4:
-                    default:
                         key = "Night";
+                        break;
+                    case 5:
+                    default:
+                        key = "AMOLED";
                         break;
                 }
                 ThemeInfo info = themesDict.get(key);
@@ -6283,6 +6395,24 @@ public class Theme {
         currentNightTheme = theme;
         if (apply) {
             applyDayNightThemeMaybe(true);
+        }
+    }
+
+    private static int lastMonetSeedHash = Integer.MIN_VALUE;
+
+    public static void checkMonetThemeColors() {
+        int seedHash = MonetThemeHelper.getMonetSeedHash();
+        if (lastMonetSeedHash == Integer.MIN_VALUE) {
+            lastMonetSeedHash = seedHash;
+            return;
+        }
+        if (lastMonetSeedHash != seedHash) {
+            lastMonetSeedHash = seedHash;
+            if (currentTheme != null && currentTheme.isMonet()) {
+                boolean nightTheme = isCurrentThemeNight();
+                applyTheme(currentTheme, false, false, nightTheme);
+                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.didSetNewTheme, currentTheme, nightTheme, false);
+            }
         }
     }
 
@@ -7288,7 +7418,7 @@ public class Theme {
             byte[] bytes = new byte[1024];
             int currentPosition = 0;
             if (assetName != null) {
-                file = getAssetFile(assetName);
+                file = getAssetFile(MonetThemeHelper.getBaseAssetName(assetName));
             }
             stream = new FileInputStream(file);
             int idx;
@@ -7343,6 +7473,10 @@ public class Theme {
                 }
             }
             stringMap.put(key_wallpaperFileOffset, wallpaperFileOffset);
+            if (MonetThemeHelper.isMonetAsset(assetName)) {
+                MonetThemeHelper.applyMonetColors(stringMap, MonetThemeHelper.isDarkAsset(assetName), MonetThemeHelper.isAmoledAsset(assetName));
+                lastMonetSeedHash = MonetThemeHelper.getMonetSeedHash();
+            }
         } catch (Throwable e) {
             FileLog.e(e);
         } finally {
@@ -7519,6 +7653,57 @@ public class Theme {
 
         dialogs_countTextPaint.setTextSize(dp(12));
         dialogs_countTextPaint2.setTextSize(dp(13));
+        refreshLotusFonts();
+    }
+
+    public static void refreshLotusFonts() {
+        Typeface regular = AndroidUtilities.getRegularTypeface();
+        Typeface bold = AndroidUtilities.bold();
+        if (dialogs_countTextPaint != null) dialogs_countTextPaint.setTypeface(bold);
+        if (dialogs_countTextPaint2 != null) dialogs_countTextPaint2.setTypeface(bold);
+        if (dialogs_namePaint != null) {
+            for (int a = 0; a < dialogs_namePaint.length; a++) {
+                if (dialogs_namePaint[a] != null) dialogs_namePaint[a].setTypeface(bold);
+                if (dialogs_nameEncryptedPaint != null && dialogs_nameEncryptedPaint[a] != null) dialogs_nameEncryptedPaint[a].setTypeface(bold);
+                if (dialogs_messagePaint != null && dialogs_messagePaint[a] != null) dialogs_messagePaint[a].setTypeface(regular);
+                if (dialogs_messagePrintingPaint != null && dialogs_messagePrintingPaint[a] != null) dialogs_messagePrintingPaint[a].setTypeface(regular);
+            }
+        }
+        if (dialogs_searchNamePaint != null) dialogs_searchNamePaint.setTypeface(bold);
+        if (dialogs_searchNameEncryptedPaint != null) dialogs_searchNameEncryptedPaint.setTypeface(bold);
+        if (dialogs_messageNamePaint != null) dialogs_messageNamePaint.setTypeface(bold);
+        if (dialogs_timePaint != null) dialogs_timePaint.setTypeface(regular);
+        if (dialogs_timePaintBold != null) dialogs_timePaintBold.setTypeface(bold);
+        if (dialogs_timePaintBoldAccent != null) dialogs_timePaintBoldAccent.setTypeface(bold);
+        if (dialogs_archiveTextPaint != null) dialogs_archiveTextPaint.setTypeface(bold);
+        if (dialogs_archiveTextPaintSmall != null) dialogs_archiveTextPaintSmall.setTypeface(bold);
+        if (dialogs_onlinePaint != null) dialogs_onlinePaint.setTypeface(regular);
+        if (dialogs_offlinePaint != null) dialogs_offlinePaint.setTypeface(regular);
+        if (dialogs_tagTextPaint != null) dialogs_tagTextPaint.setTypeface(bold);
+
+        if (chat_msgTextPaint != null) chat_msgTextPaint.setTypeface(regular);
+        if (chat_msgGameTextPaint != null) chat_msgGameTextPaint.setTypeface(regular);
+        if (chat_msgBotButtonPaint != null) chat_msgBotButtonPaint.setTypeface(bold);
+        if (chat_namePaint != null) chat_namePaint.setTypeface(bold);
+        if (chat_replyNamePaint != null) chat_replyNamePaint.setTypeface(bold);
+        if (chat_replyTextPaint != null) chat_replyTextPaint.setTypeface(regular);
+        if (chat_quoteTextPaint != null) chat_quoteTextPaint.setTypeface(regular);
+        if (chat_explanationTextPaint != null) chat_explanationTextPaint.setTypeface(regular);
+        if (chat_titleLabelTextPaint != null) chat_titleLabelTextPaint.setTypeface(regular);
+        if (chat_topicTextPaint != null) chat_topicTextPaint.setTypeface(bold);
+        if (chat_forwardNamePaint != null) chat_forwardNamePaint.setTypeface(regular);
+        if (chat_adminPaint != null) chat_adminPaint.setTypeface(regular);
+        if (chat_timePaint != null) chat_timePaint.setTypeface(regular);
+        if (chat_ephemeralPaint != null) chat_ephemeralPaint.setTypeface(regular);
+        if (chat_infoPaint != null) chat_infoPaint.setTypeface(regular);
+        if (chat_infoBoldPaint != null) chat_infoBoldPaint.setTypeface(bold);
+        if (chat_stickerCommentCountPaint != null) chat_stickerCommentCountPaint.setTypeface(bold);
+        if (chat_docNamePaint != null) chat_docNamePaint.setTypeface(bold);
+        if (chat_locationTitlePaint != null) chat_locationTitlePaint.setTypeface(bold);
+        if (chat_locationAddressPaint != null) chat_locationAddressPaint.setTypeface(regular);
+        if (chat_audioTimePaint != null) chat_audioTimePaint.setTypeface(regular);
+        if (chat_audioTitlePaint != null) chat_audioTitlePaint.setTypeface(bold);
+        if (chat_livePaint != null) chat_livePaint.setTypeface(bold);
     }
 
     public static void createDialogsResources(Context context) {
@@ -7775,6 +7960,7 @@ public class Theme {
             chat_msgTextCodePaint.setTextSize(dp(Math.max(Math.min(10, SharedConfig.fontSize - 1), SharedConfig.fontSize - 2)));
             chat_msgTextCode2Paint.setTextSize(dp(Math.max(Math.min(10, SharedConfig.fontSize - 2), SharedConfig.fontSize - 3)));
             chat_msgTextCode3Paint.setTextSize(dp(Math.max(Math.min(10, SharedConfig.fontSize - 2), SharedConfig.fontSize - 5)));
+            refreshLotusFonts();
         }
     }
 

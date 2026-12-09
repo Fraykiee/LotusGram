@@ -49,7 +49,9 @@ public:
     ConnectionsManager(int32_t instance);
     ~ConnectionsManager();
 
+    typedef ConnectiosManagerDelegate *(*DelegateFactory)();
     static ConnectionsManager &getInstance(int32_t instanceNum);
+    static void setDelegateFactory(DelegateFactory factory);
     int64_t getCurrentTimeMillis();
     int64_t getCurrentTimeMonotonicMillis();
     int32_t getCurrentTime();

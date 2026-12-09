@@ -58,6 +58,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.utils.lotus.GhostController;
 import org.telegram.ui.Components.Premium.LimitReachedBottomSheet;
 import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.Reactions.ReactionImageHolder;
@@ -1327,6 +1328,9 @@ public class StoriesController {
 
     public boolean markStoryAsRead(TL_stories.PeerStories userStories, TL_stories.StoryItem storyItem, boolean profile) {
         if (storyItem == null || userStories == null) {
+            return false;
+        }
+        if (GhostController.getInstance().isDontReadStories(currentAccount)) {
             return false;
         }
         final long dialogId = DialogObject.getPeerDialogId(userStories.peer);
@@ -3767,6 +3771,9 @@ public class StoriesController {
         }
 
         protected boolean markAsRead(int storyId) {
+            if (GhostController.getInstance().isDontReadStories(currentAccount)) {
+                return false;
+            }
             if (seenStories.contains(storyId)) return false;
             seenStories.add(storyId);
             saveCache();

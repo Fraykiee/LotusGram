@@ -339,6 +339,10 @@ public class FileUploadOperation {
                 maxRequestsCount = Math.max(1, (slowNetwork ? maxUploadingSlowNetworkKBytes : maxUploadingKBytes) / uploadChunkSize);
                 // TDLib uploads premium files over 8 sessions.
                 uploadConnectionsCount = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium() ? ConnectionsManager.UploadConnectionsCountPremium : 4;
+                if (org.telegram.utils.settings.SharedSettings.uploadSpeedBoost.get() && !slowNetwork) {
+                    maxRequestsCount = Math.max(maxRequestsCount, 8);
+                    uploadConnectionsCount = Math.max(uploadConnectionsCount, ConnectionsManager.UploadConnectionsCountPremium);
+                }
 
                 if (isEncrypted) {
                     freeRequestIvs = new ArrayList<>(maxRequestsCount);
@@ -610,6 +614,7 @@ public class FileUploadOperation {
                 if (state != 1) {
                     return;
                 }
+                org.telegram.utils.lotus.GhostController.getInstance().recordUploadSample(requestSize, System.currentTimeMillis() - time);
                 uploadedBytesCount += currentRequestBytes;
                 long size;
                 if (estimatedSize != 0) {

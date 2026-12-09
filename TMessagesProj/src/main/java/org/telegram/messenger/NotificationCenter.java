@@ -391,6 +391,12 @@ public class NotificationCenter {
     public static final int communityPendingRequestsUpdate = totalEvents++;
     public static final int communitySwitchedCollapsed = totalEvents++;
     public static final int aiChatStyleUpdated = totalEvents++; // [AI-ALWAYS] args: dialogId
+    public static final int lotusGhostUpdated = totalEvents++;
+    public static final int lotusMessagesMarkedDeleted = totalEvents++;
+    public static final int lotusFiltersUpdated = totalEvents++;
+    public static final int lotusBadgesUpdated = totalEvents++;
+    public static final int lotusMusicRpcUpdated = totalEvents++;
+    public static final int lotusPluginsUpdated = totalEvents++;
 
     public static boolean alreadyLogged;
 

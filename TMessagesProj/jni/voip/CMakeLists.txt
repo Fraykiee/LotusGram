@@ -24,7 +24,20 @@ foreach(shim
     list(GET shim_parts 0 shim_link)
     list(GET shim_parts 1 shim_target)
     if (NOT EXISTS ${WEBRTC_SHIMS}/${shim_link})
-        file(CREATE_LINK ${CMAKE_HOME_DIRECTORY}/${shim_target} ${WEBRTC_SHIMS}/${shim_link} SYMBOLIC)
+        if (CMAKE_HOST_WIN32)
+            file(TO_NATIVE_PATH "${WEBRTC_SHIMS}/${shim_link}" shim_link_win)
+            file(TO_NATIVE_PATH "${CMAKE_HOME_DIRECTORY}/${shim_target}" shim_target_win)
+            execute_process(
+                COMMAND cmd /c mklink /J "${shim_link_win}" "${shim_target_win}"
+                RESULT_VARIABLE mklink_res
+                OUTPUT_QUIET ERROR_QUIET
+            )
+            if (NOT mklink_res EQUAL 0)
+                file(CREATE_LINK ${CMAKE_HOME_DIRECTORY}/${shim_target} ${WEBRTC_SHIMS}/${shim_link} COPY_ON_ERROR SYMBOLIC)
+            endif()
+        else()
+            file(CREATE_LINK ${CMAKE_HOME_DIRECTORY}/${shim_target} ${WEBRTC_SHIMS}/${shim_link} SYMBOLIC)
+        endif()
     endif()
 endforeach()
 

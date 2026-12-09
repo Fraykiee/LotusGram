@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4 5C4 4.45 4.45 4 5 4H9C9.55 4 10 4.45 10 5V9C10 9.55 9.55 10 9 10H5C4.45 10 4 9.55 4 9Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M17 4C18.66 4 20 5.34 20 7C20 8.66 18.66 10 17 10C15.34 10 14 8.66 14 7C14 5.34 15.34 4 17 4Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4 15C4 14.45 4.45 14 5 14H9C9.55 14 10 14.45 10 15V19C10 19.55 9.55 20 9 20H5C4.45 20 4 19.55 4 19Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M14 15C14 14.45 14.45 14 15 14H19C19.55 14 20 14.45 20 15V19C20 19.55 19.55 20 19 20H15C14.45 20 14 19.55 14 19Z" />
+</vector>

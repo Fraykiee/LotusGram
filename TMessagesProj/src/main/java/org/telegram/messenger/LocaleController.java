@@ -37,6 +37,8 @@ import androidx.annotation.RequiresApi;
 import androidx.annotation.StringRes;
 
 import org.telegram.utils.localization.Localization;
+import org.telegram.utils.lotus.SpyController;
+import org.telegram.utils.settings.SharedSettings;
 import org.telegram.localization.LocalizationUtils;
 import org.telegram.messenger.time.FastDateFormat;
 import org.telegram.tgnet.Vector;
@@ -82,6 +84,9 @@ public class LocaleController {
 
     private volatile FastDateFormat formatterDay;
     public FastDateFormat getFormatterDay() {
+        if (SharedSettings.formatTimeWithSeconds.get()) {
+            return getFormatterDayWithSeconds();
+        }
         if (formatterDay == null) {
             synchronized (this) {
                 if (formatterDay == null) {
@@ -114,6 +119,10 @@ public class LocaleController {
             }
         }
         return formatterDayWithSeconds;
+    }
+
+    public FastDateFormat getFormatterMessageDay() {
+        return SharedSettings.formatTimeWithSeconds.get() ? getFormatterDayWithSeconds() : getFormatterDay();
     }
 
     private volatile FastDateFormat formatterConstDay;
@@ -2876,7 +2885,7 @@ public class LocaleController {
 
                 int dayDiff = dateDay - day;
                 if (dayDiff == 0 || dayDiff == -1 && System.currentTimeMillis() - date < 60 * 60 * 8 * 1000) {
-                    return getInstance().getFormatterDay().format(new Date(date));
+                    return getInstance().getFormatterMessageDay().format(new Date(date));
                 } else if (dayDiff > -7 && dayDiff <= -1) {
                     return getInstance().getFormatterWeek().format(new Date(date));
                 } else {
@@ -2890,6 +2899,12 @@ public class LocaleController {
     }
 
     public static String formatShortNumber(int number, int[] rounded) {
+        if (!SharedSettings.roundNumbers.get()) {
+            if (rounded != null) {
+                rounded[0] = number;
+            }
+            return AndroidUtilities.formatCount(number);
+        }
         StringBuilder K = new StringBuilder();
         int lastDec = 0;
         int KCount = 0;
@@ -2917,6 +2932,13 @@ public class LocaleController {
         } else {
             return String.format(Locale.US, "%d%s", number, K.toString());
         }
+    }
+
+    public static String formatDialogCount(int count) {
+        if (SharedSettings.roundNumbers.get()) {
+            return formatShortNumber(count, null);
+        }
+        return String.format("%d", count);
     }
 
     public static String formatUserStatus(int currentAccount, TLRPC.User user) {
@@ -2964,6 +2986,20 @@ public class LocaleController {
                 user.status.expires = user.status.by_me ? -1002 : -102;
             }
         }
+        if (user != null && user.id == UserConfig.getInstance(currentAccount).getClientUserId()) {
+            MessagesController mc = MessagesController.getInstance(currentAccount);
+            if (mc.isSelfOfflineForUi()) {
+                if (isOnline != null) {
+                    isOnline[0] = false;
+                }
+                int currentTime = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+                int offlineExpires = user.status != null ? user.status.expires : 0;
+                if (offlineExpires > 0 && offlineExpires <= currentTime) {
+                    return formatDateOnline(offlineExpires, madeShorter);
+                }
+                return formatDateOnline(mc.getLastLotusOfflineTime(currentTime), madeShorter);
+            }
+        }
         if (user != null && user.status != null && user.status.expires <= 0) {
             if (MessagesController.getInstance(currentAccount).onlinePrivacy.containsKey(user.id)) {
                 if (isOnline != null) {
@@ -2985,10 +3021,22 @@ public class LocaleController {
                 if (user.status.expires == -1) {
                     return getString("Invisible", R.string.Invisible);
                 } else if (user.status.expires == -100 || user.status.expires == -1000) {
+                    int savedSeen = SpyController.getInstance().getLastSeen(currentAccount, user.id);
+                    if (savedSeen > 0) {
+                        return formatDateOnline(savedSeen, madeShorter);
+                    }
                     return getString("Lately", R.string.Lately);
                 } else if (user.status.expires == -101 || user.status.expires == -1001) {
+                    int savedSeen = SpyController.getInstance().getLastSeen(currentAccount, user.id);
+                    if (savedSeen > 0) {
+                        return formatDateOnline(savedSeen, madeShorter);
+                    }
                     return getString("WithinAWeek", R.string.WithinAWeek);
                 } else if (user.status.expires == -102 || user.status.expires == -1002) {
+                    int savedSeen = SpyController.getInstance().getLastSeen(currentAccount, user.id);
+                    if (savedSeen > 0) {
+                        return formatDateOnline(savedSeen, madeShorter);
+                    }
                     return getString("WithinAMonth", R.string.WithinAMonth);
                 } else {
                     return formatDateOnline(user.status.expires, madeShorter);
@@ -3597,9 +3645,7 @@ public class LocaleController {
                     }), ConnectionsManager.RequestFlagWithoutLogin);
                     request.token = requestId;
                 } else {
-                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                        ConnectionsManager.setLangCode(localeInfo.getLangCode());
-                    }
+                    ConnectionsManager.setLangCode(localeInfo.getLangCode());
                     FileLog.d("applyRemoteLanguage getLangPack");
                     TLRPC.TL_langpack_getLangPack req = new TLRPC.TL_langpack_getLangPack();
                     req.lang_code = localeInfo.getLangCode();

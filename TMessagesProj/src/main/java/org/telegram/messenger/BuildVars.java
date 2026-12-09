@@ -83,7 +83,8 @@ public class BuildVars {
     private static Boolean betaApp;
     public static boolean isBetaApp() {
         if (betaApp == null) {
-            betaApp = ApplicationLoader.applicationContext != null && "org.telegram.messenger.beta".equals(ApplicationLoader.applicationContext.getPackageName());
+            String pkg = ApplicationLoader.applicationContext != null ? ApplicationLoader.applicationContext.getPackageName() : null;
+            betaApp = "org.fraykiee.lotusgram.beta".equals(pkg) || "org.telegram.messenger.beta".equals(pkg);
         }
         return betaApp;
     }

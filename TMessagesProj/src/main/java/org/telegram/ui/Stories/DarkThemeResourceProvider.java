@@ -26,6 +26,13 @@ public class DarkThemeResourceProvider implements Theme.ResourcesProvider {
     ColorFilter animatedEmojiColorFilter;
 
     public DarkThemeResourceProvider() {
+        int lotusAccent = Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4);
+        if (lotusAccent == 0) {
+            lotusAccent = 0xFF64B5EF;
+        }
+        int lotusAccentSoft = ColorUtils.setAlphaComponent(lotusAccent, 70);
+        int lotusAccentSelector = ColorUtils.setAlphaComponent(lotusAccent, 40);
+
         sparseIntArray.put(Theme.key_chat_BlurAlpha, -1308622848);
         sparseIntArray.put(Theme.key_chat_BlurAlphaSlow, -1056964608);
 
@@ -38,7 +45,7 @@ public class DarkThemeResourceProvider implements Theme.ResourcesProvider {
         sparseIntArray.put(Theme.key_player_actionBarTitle, Color.WHITE);
         sparseIntArray.put(Theme.key_dialogIcon, Color.WHITE);
         sparseIntArray.put(Theme.key_text_RedBold, 0xFFDB4646);
-        sparseIntArray.put(Theme.key_dialogButton, -10177041);
+        sparseIntArray.put(Theme.key_dialogButton, lotusAccent);
         sparseIntArray.put(Theme.key_chat_gifSaveHintBackground, ColorUtils.blendARGB(Color.BLACK, Color.WHITE, 0.2f));
         sparseIntArray.put(Theme.key_dialogSearchHint, ColorUtils.blendARGB(Color.BLACK, Color.WHITE, 0.5f));
         sparseIntArray.put(Theme.key_dialogSearchIcon, ColorUtils.blendARGB(Color.BLACK, Color.WHITE, 0.5f));
@@ -47,7 +54,7 @@ public class DarkThemeResourceProvider implements Theme.ResourcesProvider {
         sparseIntArray.put(Theme.key_actionBarDefaultSubmenuItemIcon, Color.WHITE);
         sparseIntArray.put(Theme.key_text_RedRegular, -1152913);
         sparseIntArray.put(Theme.key_listSelector, 0x16ffffff);
-        sparseIntArray.put(Theme.key_dialogButtonSelector, 436207615);
+        sparseIntArray.put(Theme.key_dialogButtonSelector, lotusAccentSelector);
         sparseIntArray.put(Theme.key_chat_emojiPanelTrendingTitle, Color.WHITE);
         sparseIntArray.put(Theme.key_groupcreate_sectionText, 0x99ffffff);
         sparseIntArray.put(Theme.key_windowBackgroundWhiteHintText, ColorUtils.blendARGB(Color.BLACK, Color.WHITE, 0.5f));
@@ -76,14 +83,14 @@ public class DarkThemeResourceProvider implements Theme.ResourcesProvider {
         sparseIntArray.put(Theme.key_chat_messagePanelVoiceLock, -1);
         sparseIntArray.put(Theme.key_chat_recordedVoiceDot, -1221292);
         sparseIntArray.put(Theme.key_chat_messagePanelVoiceDelete, -1);
-        sparseIntArray.put(Theme.key_chat_recordedVoiceBackground, 0xFF1A9CFF);
+        sparseIntArray.put(Theme.key_chat_recordedVoiceBackground, lotusAccent);
         sparseIntArray.put(Theme.key_chat_messagePanelVoiceDuration, -1);
         sparseIntArray.put(Theme.key_chat_recordTime, 2030043135);
         sparseIntArray.put(Theme.key_chat_recordVoiceCancel, -10638868);
         sparseIntArray.put(Theme.key_chat_messagePanelCursor, -1);
         sparseIntArray.put(Theme.key_chat_messagePanelHint, Theme.multAlpha(Color.WHITE, 0.6f));
-        sparseIntArray.put(Theme.key_chat_inTextSelectionHighlight, -1515107571);
-        sparseIntArray.put(Theme.key_chat_messageLinkOut, -5316609);
+        sparseIntArray.put(Theme.key_chat_inTextSelectionHighlight, lotusAccentSoft);
+        sparseIntArray.put(Theme.key_chat_messageLinkOut, lotusAccent);
         sparseIntArray.put(Theme.key_chat_messagePanelText, -1);
         sparseIntArray.put(Theme.key_chat_messagePanelIcons, Theme.multAlpha(Color.WHITE, 0.9f));
         sparseIntArray.put(Theme.key_glass_defaultIcon, Theme.multAlpha(Color.WHITE, 0.8f));
@@ -96,13 +103,13 @@ public class DarkThemeResourceProvider implements Theme.ResourcesProvider {
         sparseIntArray.put(Theme.key_glass_tabUnselected, Color.WHITE);
         sparseIntArray.put(Theme.key_windowBackgroundWhiteBlackText, Color.WHITE);
         sparseIntArray.put(Theme.key_chat_emojiPanelEmptyText, -8553090);
-        sparseIntArray.put(Theme.key_progressCircle, -10177027);
+        sparseIntArray.put(Theme.key_progressCircle, lotusAccent);
         sparseIntArray.put(Theme.key_chat_emojiPanelStickerPackSelector, 181267199);
         sparseIntArray.put(Theme.key_chat_emojiSearchIcon, ColorUtils.setAlphaComponent(Color.WHITE, 125));
         sparseIntArray.put(Theme.key_chat_emojiPanelIcon, 0x80ffffff);
         sparseIntArray.put(Theme.key_chat_emojiBottomPanelIcon, ColorUtils.setAlphaComponent(Color.WHITE, 125));
         sparseIntArray.put(Theme.key_chat_emojiPanelIconSelected, 0xffffffff);
-        sparseIntArray.put(Theme.key_chat_emojiPanelStickerPackSelectorLine, -10177041);
+        sparseIntArray.put(Theme.key_chat_emojiPanelStickerPackSelectorLine, lotusAccent);
         sparseIntArray.put(Theme.key_chat_emojiPanelShadowLine, ColorUtils.setAlphaComponent(Color.BLACK, 30));
         sparseIntArray.put(Theme.key_chat_emojiPanelBackspace, ColorUtils.setAlphaComponent(Color.WHITE, 125));
         sparseIntArray.put(Theme.key_divider, 0xFF000000);
@@ -112,12 +119,12 @@ public class DarkThemeResourceProvider implements Theme.ResourcesProvider {
         sparseIntArray.put(Theme.key_graySectionText, -8158332);
       //  sparseIntArray.put(Theme.key_windowBackgroundGray, 0xFF1F1F1F);
         sparseIntArray.put(Theme.key_windowBackgroundGray, Color.BLACK);
-        sparseIntArray.put(Theme.key_windowBackgroundWhiteBlueHeader, 0xFF1A9CFF);
-        sparseIntArray.put(Theme.key_windowBackgroundWhiteInputFieldActivated, -10177041);
-        sparseIntArray.put(Theme.key_windowBackgroundWhiteInputField, -10177041);
+        sparseIntArray.put(Theme.key_windowBackgroundWhiteBlueHeader, lotusAccent);
+        sparseIntArray.put(Theme.key_windowBackgroundWhiteInputFieldActivated, lotusAccent);
+        sparseIntArray.put(Theme.key_windowBackgroundWhiteInputField, ColorUtils.setAlphaComponent(lotusAccent, 140));
         sparseIntArray.put(Theme.key_windowBackgroundWhiteGrayText3, ColorUtils.blendARGB(Color.WHITE, Color.BLACK, 0.3f));
         sparseIntArray.put(Theme.key_undo_background, 0xFF212426);
-        sparseIntArray.put(Theme.key_undo_cancelColor, 0xFF8BC8F5);
+        sparseIntArray.put(Theme.key_undo_cancelColor, lotusAccent);
         sparseIntArray.put(Theme.key_undo_infoColor, Color.WHITE);
         sparseIntArray.put(Theme.key_actionBarDefaultSubmenuSeparator, 0xF2151515);
         sparseIntArray.put(Theme.key_chat_emojiPanelStickerSetNameHighlight, Color.WHITE);
@@ -130,30 +137,33 @@ public class DarkThemeResourceProvider implements Theme.ResourcesProvider {
         sparseIntArray.put(Theme.key_chat_serviceBackground, -2110438831);
 
         sparseIntArray.put(Theme.key_switchTrack, 0xFF636363);
-        sparseIntArray.put(Theme.key_switchTrackChecked, 0xFF1A9CFF);
-        sparseIntArray.put(Theme.key_dialogRoundCheckBox, 0xFF1A9CFF);
-        sparseIntArray.put(Theme.key_dialogRadioBackgroundChecked, 0xFF1A9CFF);
-        sparseIntArray.put(Theme.key_dialogTextBlue2, 0xFF1A9CFF);
+        sparseIntArray.put(Theme.key_switchTrackChecked, lotusAccent);
+        sparseIntArray.put(Theme.key_dialogRoundCheckBox, lotusAccent);
+        sparseIntArray.put(Theme.key_dialogRadioBackgroundChecked, lotusAccent);
+        sparseIntArray.put(Theme.key_dialogTextBlue2, lotusAccent);
+        sparseIntArray.put(Theme.key_dialogTextBlue, lotusAccent);
+        sparseIntArray.put(Theme.key_windowBackgroundWhiteBlueText2, lotusAccent);
+        sparseIntArray.put(Theme.key_dialogInputFieldActivated, lotusAccent);
         sparseIntArray.put(Theme.key_color_red, -832444);
-        sparseIntArray.put(Theme.key_checkbox, -12692893);
+        sparseIntArray.put(Theme.key_checkbox, lotusAccent);
         sparseIntArray.put(Theme.key_checkboxDisabled, 0xff626262);
         sparseIntArray.put(Theme.key_dialogRoundCheckBoxCheck, 0xffffffff);
-        sparseIntArray.put(Theme.key_dialogButtonSelector, 436207615);
+        sparseIntArray.put(Theme.key_dialogButtonSelector, lotusAccentSelector);
         sparseIntArray.put(Theme.key_groupcreate_spanBackground, -13816531);
         sparseIntArray.put(Theme.key_groupcreate_spanDelete, 0xffffffff);
         sparseIntArray.put(Theme.key_groupcreate_spanText, -657931);
         sparseIntArray.put(Theme.key_avatar_text, 0xffffffff);
         sparseIntArray.put(Theme.key_groupcreate_hintText, -8553091);
-        sparseIntArray.put(Theme.key_groupcreate_cursor, -10177041);
+        sparseIntArray.put(Theme.key_groupcreate_cursor, lotusAccent);
         sparseIntArray.put(Theme.key_actionBarDefaultSubmenuBackground, 0xF21F1F1F);
         sparseIntArray.put(Theme.key_actionBarDefaultSelector, 385875967);
         sparseIntArray.put(Theme.key_fastScrollInactive, -12500671);
         sparseIntArray.put(Theme.key_fastScrollActive, -13133079);
         sparseIntArray.put(Theme.key_fastScrollText, 0xffffffff);
-        sparseIntArray.put(Theme.key_featuredStickers_addButton, 0xFF1A9CFF);
-        sparseIntArray.put(Theme.key_dialogTextLink, -10177041);
+        sparseIntArray.put(Theme.key_featuredStickers_addButton, lotusAccent);
+        sparseIntArray.put(Theme.key_dialogTextLink, lotusAccent);
         sparseIntArray.put(Theme.key_dialogSearchText, Color.WHITE);
-        sparseIntArray.put(Theme.key_chat_messageLinkIn, 0xFF46A3EB);
+        sparseIntArray.put(Theme.key_chat_messageLinkIn, lotusAccent);
         sparseIntArray.put(Theme.key_dialogTextGray2, -8553091);
 
         sparseIntArray.put(Theme.key_location_actionIcon, -592138);

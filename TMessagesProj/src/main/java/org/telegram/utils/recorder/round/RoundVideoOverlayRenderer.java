@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.opengl.GLES20;
 import android.opengl.GLES11Ext;
+import android.opengl.GLUtils;
 import android.util.Size;
 
 import androidx.annotation.NonNull;
@@ -78,6 +79,35 @@ final class RoundVideoOverlayRenderer {
             "texture2D(sTexture, vTextureCoord).a);\n" +
             "}\n";
 
+    private static final String LOTUS_EFFECT_GLSL =
+            "uniform int uEffect;\n" +
+            "vec3 applyLotusEffect(vec3 c, vec2 uv) {\n" +
+            "    if (uEffect == 1) {\n" +
+            "        float g = dot(c, vec3(0.299, 0.587, 0.114));\n" +
+            "        g = clamp((g - 0.5) * 1.28 + 0.5, 0.0, 1.0);\n" +
+            "        return vec3(g);\n" +
+            "    } else if (uEffect == 2) {\n" +
+            "        return clamp(vec3(\n" +
+            "            dot(c, vec3(0.393, 0.769, 0.189)),\n" +
+            "            dot(c, vec3(0.349, 0.686, 0.168)),\n" +
+            "            dot(c, vec3(0.272, 0.534, 0.131))), 0.0, 1.0);\n" +
+            "    } else if (uEffect == 3) {\n" +
+            "        return clamp(vec3(c.r * 0.88, c.g * 0.98 + 0.03, c.b * 1.16 + 0.06), 0.0, 1.0);\n" +
+            "    } else if (uEffect == 4) {\n" +
+            "        return clamp(vec3(c.r * 1.15 + 0.05, c.g * 1.02 + 0.02, c.b * 0.84), 0.0, 1.0);\n" +
+            "    } else if (uEffect == 5) {\n" +
+            "        float l = dot(c, vec3(0.299, 0.587, 0.114));\n" +
+            "        vec3 sat = mix(vec3(l), c, 1.55);\n" +
+            "        return clamp(vec3(sat.r * 1.12, sat.g * 0.92, sat.b * 1.22), 0.0, 1.0);\n" +
+            "    } else if (uEffect == 6) {\n" +
+            "        float d = distance(uv, vec2(0.5, 0.5));\n" +
+            "        float vig = smoothstep(0.75, 0.28, d);\n" +
+            "        vec3 cine = clamp((c - 0.5) * 1.12 + 0.5, 0.0, 1.0);\n" +
+            "        return cine * mix(0.45, 1.0, vig);\n" +
+            "    }\n" +
+            "    return c;\n" +
+            "}\n";
+
     private static final String MIX_FRAGMENT_SHADER =
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float;\n" +
@@ -86,9 +116,10 @@ final class RoundVideoOverlayRenderer {
             "uniform samplerExternalOES sTexture;\n" +
             "uniform sampler2D bTexture;\n" +
             "uniform sampler2D mTexture;\n" +
+            LOTUS_EFFECT_GLSL +
             "void main() {\n" +
-            "    vec3 sharp = texture2D(sTexture, vTextureCoord).rgb;\n" +
-            "    vec3 blurred = texture2D(bTexture, vScreenTextureCoord).rgb * 0.25;\n" +
+            "    vec3 sharp = applyLotusEffect(texture2D(sTexture, vTextureCoord).rgb, vScreenTextureCoord);\n" +
+            "    vec3 blurred = applyLotusEffect(texture2D(bTexture, vScreenTextureCoord).rgb, vScreenTextureCoord) * 0.25;\n" +
             "    float mask = texture2D(mTexture, vScreenTextureCoord).a;\n" +
             "    gl_FragColor = vec4(mix(blurred, sharp, mask), 1.0);\n" +
             "}\n";
@@ -109,9 +140,12 @@ final class RoundVideoOverlayRenderer {
             "#extension GL_OES_EGL_image_external : require\n" +
             "precision mediump float;\n" +
             "varying vec2 vTextureCoord;\n" +
+            "varying vec2 vScreenTextureCoord;\n" +
             "uniform samplerExternalOES sTexture;\n" +
+            LOTUS_EFFECT_GLSL +
             "void main() {\n" +
-            "    gl_FragColor = texture2D(sTexture, vTextureCoord);\n" +
+            "    vec4 col = texture2D(sTexture, vTextureCoord);\n" +
+            "    gl_FragColor = vec4(applyLotusEffect(col.rgb, vScreenTextureCoord), col.a);\n" +
             "}\n";
 
     private static final String COPY_FRAGMENT_SHADER =
@@ -580,6 +614,7 @@ final class RoundVideoOverlayRenderer {
         bindTexture(1, backgroundTexture);
         bindTexture(2, TEXTURE_MASK);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        renderLotusBurstOverlay();
     }
 
     private void renderWatermarks() {
@@ -624,6 +659,39 @@ final class RoundVideoOverlayRenderer {
         bindCameraProgram(cameraProgram, textureMatrix);
         bindExternalTexture(0, cameraTexture);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        renderLotusBurstOverlay();
+    }
+
+    private Bitmap lotusBurstBitmap;
+    private int lotusBurstTextureId = 0;
+
+    private void renderLotusBurstOverlay() {
+        if (!org.telegram.utils.lotus.LotusRoundBurstEngine.isActive() || copyProgram == null) {
+            return;
+        }
+        if (lotusBurstBitmap == null) {
+            lotusBurstBitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+        }
+        if (lotusBurstTextureId == 0) {
+            int[] tex = new int[1];
+            GLES20.glGenTextures(1, tex, 0);
+            lotusBurstTextureId = tex[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lotusBurstTextureId);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        }
+        org.telegram.utils.lotus.LotusRoundBurstEngine.renderIntoBitmap(lotusBurstBitmap);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lotusBurstTextureId);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, lotusBurstBitmap, 0);
+
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        bindProgram(copyProgram, TEXTURE_NORMAL, VERTEX_NORMAL);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glDisable(GLES20.GL_BLEND);
     }
 
     private void renderTextureCopy(
@@ -788,6 +856,9 @@ final class RoundVideoOverlayRenderer {
 
     private void bindCameraProgram(CameraProgram program, float[] textureMatrix) {
         GLES20.glUseProgram(program.program);
+        if (program.effectHandle >= 0) {
+            GLES20.glUniform1i(program.effectHandle, org.telegram.utils.settings.SharedSettings.lotusRoundVideoEffect.get());
+        }
         vertexBuffer.position(VERTEX_NORMAL);
         GLES20.glVertexAttribPointer(
                 program.positionHandle,
@@ -1306,10 +1377,12 @@ final class RoundVideoOverlayRenderer {
 
     private static class CameraProgram extends Program {
         final int textureMatrixHandle;
+        final int effectHandle;
 
         CameraProgram(String fragmentShaderSource) {
             super(CAMERA_VERTEX_SHADER, fragmentShaderSource);
             textureMatrixHandle = GLES20.glGetUniformLocation(program, "uTextureMatrix");
+            effectHandle = GLES20.glGetUniformLocation(program, "uEffect");
         }
     }
 

@@ -74,6 +74,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.utils.lotus.GhostController;
 import org.telegram.ui.Business.QuickRepliesController;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.ChatActivity;
@@ -2235,8 +2236,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         final long peer,
         boolean forwardFromMyName,
         boolean hideCaption,
-        boolean notify,
-        int scheduleDate,
+        boolean notifyParam,
+        int scheduleDateParam,
         int scheduleRepeatPeriod,
         MessageObject replyToTopMsg,
         int video_timestamp,
@@ -2247,6 +2248,17 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
+        final boolean notify = !GhostController.getInstance().shouldSendSilent(currentAccount, peer) && notifyParam;
+        int calculatedScheduleDate = scheduleDateParam;
+        if (calculatedScheduleDate == 0 && !DialogObject.isEncryptedDialog(peer)
+                && GhostController.getInstance().isGhostScheduledSendActive(currentAccount)) {
+            int delaySeconds = GhostController.getInstance().computeScheduledSendDelaySeconds(currentAccount, 0L, false, 0);
+            calculatedScheduleDate = getConnectionsManager().getCurrentTime() + delaySeconds;
+            GhostController.getInstance().noteAutoScheduledSend(currentAccount, peer, delaySeconds);
+        }
+        final int scheduleDate = calculatedScheduleDate;
+        GhostController.getInstance().markDialogReadIfNeededOnAction(currentAccount, peer);
+        GhostController.getInstance().forceOfflineSoon(currentAccount);
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
         boolean isChannel = false;
@@ -4042,6 +4054,8 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 }
             }
         });
+        GhostController.getInstance().markDialogReadIfNeededOnAction(currentAccount, messageObject.getDialogId());
+        GhostController.getInstance().forceOfflineSoon(currentAccount);
     }
 
     public void requestUrlAuth(String url, ChatActivity parentFragment, boolean ask) {
@@ -4438,11 +4452,79 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         });
     }
 
+    private static final ThreadLocal<Boolean> lotusBypassAutoTranslate = new ThreadLocal<>();
+
     public void sendMessage(SendMessageParams sendMessageParams) {
         final SendMessageChatArguments sendMessageChatArguments = sendMessageParams.sendMessageChatArguments != null ?
                 sendMessageParams.sendMessageChatArguments : SendMessageChatArguments.EMPTY;
         String message = sendMessageParams.message;
         String caption = sendMessageParams.caption;
+        if (!Boolean.TRUE.equals(lotusBypassAutoTranslate.get())
+                && org.telegram.utils.settings.SharedSettings.lotusTranslatorEnabled.get()
+                && org.telegram.utils.settings.SharedSettings.lotusAutoTranslateOutgoing.get()
+                && !TextUtils.isEmpty(message)
+                && !message.startsWith("/")
+                && !message.startsWith(".")) {
+            org.telegram.utils.lotus.LotusTranslatorController tc = org.telegram.utils.lotus.LotusTranslatorController.getInstance();
+            tc.translateText(currentAccount, message, tc.getEffectiveFromLanguage(), tc.getEffectiveToLanguage(), null, 0,
+                    new org.telegram.utils.lotus.LotusTranslatorController.TranslationCallback() {
+                        @Override
+                        public void onSuccess(org.telegram.utils.lotus.LotusTranslatorController.TranslationResult result) {
+                            if (result != null && !TextUtils.isEmpty(result.translatedText)) {
+                                sendMessageParams.message = result.translatedText;
+                                sendMessageParams.entities = null;
+                            }
+                            lotusBypassAutoTranslate.set(Boolean.TRUE);
+                            try {
+                                sendMessage(sendMessageParams);
+                            } finally {
+                                lotusBypassAutoTranslate.remove();
+                            }
+                        }
+
+                        @Override
+                        public void onError(boolean rateLimit, String errorMessage) {
+                            lotusBypassAutoTranslate.set(Boolean.TRUE);
+                            try {
+                                sendMessage(sendMessageParams);
+                            } finally {
+                                lotusBypassAutoTranslate.remove();
+                            }
+                        }
+                    });
+            return;
+        }
+        if (org.telegram.utils.lotus.plugins.LotusPluginEngine.hasOutgoingHooks()) {
+            if (!TextUtils.isEmpty(message)) {
+                org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult hookRes =
+                        org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance()
+                                .dispatchOutgoingText(currentAccount, sendMessageParams.peer, message, false);
+                if (hookRes.action == org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult.Action.CANCEL) {
+                    return;
+                }
+                if (hookRes.action == org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult.Action.MODIFY && hookRes.newText != null) {
+                    message = hookRes.newText;
+                    sendMessageParams.message = message;
+                    if (sendMessageParams.entities != null) {
+                        sendMessageParams.entities = null;
+                    }
+                }
+            } else if (!TextUtils.isEmpty(caption)) {
+                org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult hookRes =
+                        org.telegram.utils.lotus.plugins.LotusPluginEngine.getInstance()
+                                .dispatchOutgoingText(currentAccount, sendMessageParams.peer, caption, true);
+                if (hookRes.action == org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult.Action.CANCEL) {
+                    return;
+                }
+                if (hookRes.action == org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult.Action.MODIFY && hookRes.newText != null) {
+                    caption = hookRes.newText;
+                    sendMessageParams.caption = caption;
+                    if (sendMessageParams.entities != null) {
+                        sendMessageParams.entities = null;
+                    }
+                }
+            }
+        }
         TLRPC.MessageMedia location = sendMessageParams.location;
         TLRPC.TL_photo photo = sendMessageParams.photo;
         VideoEditedInfo videoEditedInfo = sendMessageParams.videoEditedInfo;
@@ -4465,6 +4547,22 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         HashMap<String, String> params = sendMessageParams.params;
         boolean notify = sendMessageParams.notify;
         int scheduleDate = sendMessageParams.scheduleDate;
+        if (GhostController.getInstance().shouldSendSilent(currentAccount, peer)) {
+            notify = false;
+        }
+        if (scheduleDate == 0 && !DialogObject.isEncryptedDialog(peer)
+                && GhostController.getInstance().isGhostScheduledSendActive(currentAccount)) {
+            long payloadBytes = estimateSendPayloadBytes(sendMessageParams);
+            boolean videoTranscode = sendMessageParams.videoEditedInfo != null && sendMessageParams.videoEditedInfo.needConvert();
+            int videoDurationSec = sendMessageParams.videoEditedInfo != null
+                    ? Math.max(0, (int) (sendMessageParams.videoEditedInfo.estimatedDuration / 1000L))
+                    : 0;
+            int delaySeconds = GhostController.getInstance().computeScheduledSendDelaySeconds(currentAccount, payloadBytes, videoTranscode, videoDurationSec);
+            scheduleDate = getConnectionsManager().getCurrentTime() + delaySeconds;
+            GhostController.getInstance().noteAutoScheduledSend(currentAccount, peer, delaySeconds);
+        }
+        GhostController.getInstance().markDialogReadIfNeededOnAction(currentAccount, peer);
+        GhostController.getInstance().forceOfflineSoon(currentAccount);
         int scheduleRepeatPeriod = sendMessageParams.scheduleRepeatPeriod;
         int ttl = sendMessageParams.ttl;
         Object parentObject = sendMessageParams.parentObject;
@@ -4475,6 +4573,70 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         TL_stories.StoryItem sendingStory = sendMessageParams.sendingStory;
         ChatActivity.ReplyQuote replyQuote = sendMessageParams.replyQuote;
         boolean invert_media = sendMessageParams.invert_media;
+
+        if (replyToMsg != null && replyToMsg.getId() > 0
+                && org.telegram.utils.lotus.SpyController.getInstance().isMessageDeleted(currentAccount, replyToMsg.getDialogId(), replyToMsg.getId())) {
+            String deletedQuote = null;
+            if (replyQuote != null && !TextUtils.isEmpty(replyQuote.text)) {
+                deletedQuote = replyQuote.text.trim();
+            }
+            if (TextUtils.isEmpty(deletedQuote) && !TextUtils.isEmpty(replyToMsg.messageText)) {
+                deletedQuote = replyToMsg.messageText.toString().trim();
+            }
+            if (TextUtils.isEmpty(deletedQuote) && !TextUtils.isEmpty(replyToMsg.caption)) {
+                deletedQuote = replyToMsg.caption.toString().trim();
+            }
+            if (!TextUtils.isEmpty(deletedQuote)) {
+                if (deletedQuote.length() > 400) {
+                    deletedQuote = deletedQuote.substring(0, 400).trim();
+                }
+                boolean isMediaMsg = photo != null || document != null || !TextUtils.isEmpty(path) || videoEditedInfo != null;
+                if (!isMediaMsg && message != null) {
+                    int shift = deletedQuote.length() + 1;
+                    ArrayList<TLRPC.MessageEntity> shifted = new ArrayList<>();
+                    TLRPC.TL_messageEntityBlockquote bq = new TLRPC.TL_messageEntityBlockquote();
+                    bq.offset = 0;
+                    bq.length = deletedQuote.length();
+                    bq.collapsed = deletedQuote.length() > 160;
+                    shifted.add(bq);
+                    if (entities != null) {
+                        for (int i = 0; i < entities.size(); i++) {
+                            TLRPC.MessageEntity e = entities.get(i);
+                            if (e != null) {
+                                e.offset += shift;
+                                shifted.add(e);
+                            }
+                        }
+                    }
+                    entities = shifted;
+                    message = deletedQuote + "\n" + message;
+                    replyToMsg = null;
+                    replyQuote = null;
+                } else if (isMediaMsg) {
+                    boolean hasCap = !TextUtils.isEmpty(caption);
+                    int shift = deletedQuote.length() + (hasCap ? 1 : 0);
+                    ArrayList<TLRPC.MessageEntity> shifted = new ArrayList<>();
+                    TLRPC.TL_messageEntityBlockquote bq = new TLRPC.TL_messageEntityBlockquote();
+                    bq.offset = 0;
+                    bq.length = deletedQuote.length();
+                    bq.collapsed = deletedQuote.length() > 160;
+                    shifted.add(bq);
+                    if (entities != null) {
+                        for (int i = 0; i < entities.size(); i++) {
+                            TLRPC.MessageEntity e = entities.get(i);
+                            if (e != null) {
+                                e.offset += shift;
+                                shifted.add(e);
+                            }
+                        }
+                    }
+                    entities = shifted;
+                    caption = hasCap ? (deletedQuote + "\n" + caption) : deletedQuote;
+                    replyToMsg = null;
+                    replyQuote = null;
+                }
+            }
+        }
 
         final String quick_reply_shortcut = sendMessageParams.quick_reply_shortcut != null ?
             sendMessageParams.quick_reply_shortcut :
@@ -7979,6 +8141,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                             newMsgObj.errorAllowedPriceStars = 0;
                             newMsgObj.errorNewPriceStars = 0;
                             getNotificationCenter().postNotificationName(NotificationCenter.messageReceivedByServer, oldId, newMsgObj.id, newMsgObj, newMsgObj.dialog_id, grouped_id, existFlags, currentSchedule);
+                            org.telegram.utils.lotus.LotusChatToolsHelper.onOutgoingMessageConfirmed(currentAccount, newMsgObj.dialog_id, newMsgObj.id);
                             getNotificationCenter().postNotificationName(NotificationCenter.messageReceivedByServer2, oldId, newMsgObj.id, newMsgObj, newMsgObj.dialog_id, grouped_id, existFlags, currentSchedule);
                             getMessagesStorage().getStorageQueue().postRunnable(() -> {
                                 int mode = finalCurrentSchedule ? ChatActivity.MODE_SCHEDULED : 0;
@@ -8007,6 +8170,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                     }
                                     getMediaDataController().increasePeerRaiting(newMsgObj.dialog_id);
                                     getNotificationCenter().postNotificationName(NotificationCenter.messageReceivedByServer, oldId, newMsgObj.id, newMsgObj, newMsgObj.dialog_id, grouped_id, existFlags, finalCurrentSchedule);
+                                    org.telegram.utils.lotus.LotusChatToolsHelper.onOutgoingMessageConfirmed(currentAccount, newMsgObj.dialog_id, newMsgObj.id);
                                     getNotificationCenter().postNotificationName(NotificationCenter.messageReceivedByServer2, oldId, newMsgObj.id, newMsgObj, newMsgObj.dialog_id, grouped_id, existFlags, finalCurrentSchedule);
                                     processSentMessage(oldId);
                                     removeFromSendingMessages(oldId, scheduled);
@@ -8527,6 +8691,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                 });
                             } else {
                                 getNotificationCenter().postNotificationName(NotificationCenter.messageReceivedByServer, oldId, newMsgObj.id, newMsgObj, newMsgObj.dialog_id, 0L, existFlags, scheduled);
+                                org.telegram.utils.lotus.LotusChatToolsHelper.onOutgoingMessageConfirmed(currentAccount, newMsgObj.dialog_id, newMsgObj.id);
                                 getNotificationCenter().postNotificationName(NotificationCenter.messageReceivedByServer2, oldId, newMsgObj.id, newMsgObj, newMsgObj.dialog_id, 0L, existFlags, scheduled);
                                 getMessagesStorage().getStorageQueue().postRunnable(() -> {
                                     int mode = scheduled ? ChatActivity.MODE_SCHEDULED : 0;
@@ -8549,6 +8714,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                                     AndroidUtilities.runOnUIThread(() -> {
                                         getMediaDataController().increasePeerRaiting(newMsgObj.dialog_id);
                                         getNotificationCenter().postNotificationName(NotificationCenter.messageReceivedByServer, oldId, newMsgObj.id, newMsgObj, newMsgObj.dialog_id, 0L, existFlags, scheduled);
+                                org.telegram.utils.lotus.LotusChatToolsHelper.onOutgoingMessageConfirmed(currentAccount, newMsgObj.dialog_id, newMsgObj.id);
                                         getNotificationCenter().postNotificationName(NotificationCenter.messageReceivedByServer2, oldId, newMsgObj.id, newMsgObj, newMsgObj.dialog_id, 0L, existFlags, scheduled);
                                         processSentMessage(oldId);
                                         removeFromSendingMessages(oldId, scheduled);
@@ -10904,11 +11070,106 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         prepareSendingMedia(accountInstance, media, dialogId, replyToMsg, replyToTopMsg, storyItem, quote, forceDocument, groupMedia, editingMessageObject, pollToAddOptionMessageObject, notify, scheduleDate, scheduleRepeatPeriod, mode, updateStikcersOrder, inputContent, sendMessageChatArguments, effectId, invertMedia, payStars, monoForumPeerId, suggestionParams, null, false);
     }
 
+    private static long estimateFileOrUriBytes(String path, Uri uri) {
+        if (!TextUtils.isEmpty(path)) {
+            try {
+                File f = new File(path);
+                if (f.exists() && f.isFile()) {
+                    long len = f.length();
+                    if (len > 0) {
+                        return len;
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        if (uri != null) {
+            try (android.content.res.AssetFileDescriptor afd = ApplicationLoader.applicationContext.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                if (afd != null && afd.getLength() > 0) {
+                    return afd.getLength();
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return 0L;
+    }
+
+    private static long estimateSendPayloadBytes(SendMessageParams p) {
+        if (p == null) {
+            return 0L;
+        }
+        if (p.videoEditedInfo != null && p.videoEditedInfo.estimatedSize > 0) {
+            return p.videoEditedInfo.estimatedSize;
+        }
+        long fileBytes = estimateFileOrUriBytes(p.path, null);
+        if (fileBytes > 0) {
+            return fileBytes;
+        }
+        if (p.document != null && p.document.size > 0) {
+            return p.document.size;
+        }
+        if (p.photo != null) {
+            if (p.photo.sizes != null && !p.photo.sizes.isEmpty()) {
+                int maxSize = 0;
+                for (int i = 0; i < p.photo.sizes.size(); i++) {
+                    TLRPC.PhotoSize ps = p.photo.sizes.get(i);
+                    if (ps != null && ps.size > maxSize) {
+                        maxSize = ps.size;
+                    }
+                }
+                if (maxSize > 0) {
+                    return maxSize;
+                }
+            }
+            return p.sendingHighQuality ? 650_000L : 220_000L;
+        }
+        if (p.location != null || p.poll != null) {
+            return 8_192L;
+        }
+        return 0L;
+    }
+
     @UiThread
-    public static void prepareSendingMedia(AccountInstance accountInstance, ArrayList<SendingMediaInfo> media, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, boolean forceDocument, boolean groupMedia, MessageObject editingMessageObject, TLRPC.TL_inputPollAnswer pollToAddOptionMessageObject, boolean notify, int scheduleDate, int scheduleRepeatPeriod, int mode, boolean updateStikcersOrder, InputContentInfoCompat inputContent, SendMessageChatArguments sendMessageChatArguments, long effectId, boolean invertMedia, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams, PollSendParams pollSendParams, boolean forcedPollDoNotSendFinal) {
+    public static void prepareSendingMedia(AccountInstance accountInstance, ArrayList<SendingMediaInfo> media, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, boolean forceDocument, boolean groupMedia, MessageObject editingMessageObject, TLRPC.TL_inputPollAnswer pollToAddOptionMessageObject, boolean notify, int scheduleDateParam, int scheduleRepeatPeriod, int mode, boolean updateStikcersOrder, InputContentInfoCompat inputContent, SendMessageChatArguments sendMessageChatArguments, long effectId, boolean invertMedia, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams, PollSendParams pollSendParams, boolean forcedPollDoNotSendFinal) {
         if (media.isEmpty()) {
             return;
         }
+        int computedScheduleDate = scheduleDateParam;
+        if (computedScheduleDate == 0 && editingMessageObject == null && pollToAddOptionMessageObject == null
+                && !DialogObject.isEncryptedDialog(dialogId)
+                && GhostController.getInstance().isGhostScheduledSendActive(accountInstance.getCurrentAccount())) {
+            long totalBytes = 0L;
+            boolean anyTranscode = false;
+            int totalVideoSec = 0;
+            for (int a = 0, N = media.size(); a < N; a++) {
+                SendingMediaInfo info = media.get(a);
+                if (info.videoEditedInfo != null) {
+                    totalBytes += Math.max(0L, info.videoEditedInfo.estimatedSize);
+                    if (info.videoEditedInfo.needConvert() || !info.isVideo) {
+                        anyTranscode = true;
+                        totalVideoSec += Math.max(1, (int) (info.videoEditedInfo.estimatedDuration / 1000L));
+                    }
+                } else {
+                    long b = estimateFileOrUriBytes(info.path, info.uri);
+                    if (b > 0) {
+                        if (!forceDocument && !info.isVideo && b > 800_000L) {
+                            totalBytes += info.highQuality ? Math.min(b, 1_500_000L) : Math.min(b, 450_000L);
+                        } else {
+                            totalBytes += b;
+                        }
+                    } else if (info.isVideo) {
+                        totalBytes += 1_500_000L;
+                    } else {
+                        totalBytes += info.highQuality ? 650_000L : 250_000L;
+                    }
+                }
+            }
+            int acc = accountInstance.getCurrentAccount();
+            int delaySeconds = GhostController.getInstance().computeScheduledSendDelaySeconds(acc, totalBytes, anyTranscode, totalVideoSec);
+            computedScheduleDate = accountInstance.getConnectionsManager().getCurrentTime() + delaySeconds;
+            GhostController.getInstance().noteAutoScheduledSend(acc, dialogId, delaySeconds);
+        }
+        final int scheduleDate = computedScheduleDate;
         for (int a = 0, N = media.size(); a < N; a++) {
             if (media.get(a).ttl > 0) {
                 groupMedia = false;
