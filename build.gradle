@@ -25,7 +25,23 @@ repositories {
 //          licences/                          (~20 KB; pure license text files)
 subprojects {
     plugins.withId('com.android.application') {
+        def lotusMapsKey = (project.findProperty('MAPS_API_KEY') ?: '').toString().trim()
+        if (!lotusMapsKey) {
+            def localPropsFile = rootProject.file('local.properties')
+            if (localPropsFile.exists()) {
+                def localProps = new Properties()
+                localPropsFile.withInputStream { localProps.load(it) }
+                lotusMapsKey = (localProps.getProperty('MAPS_API_KEY') ?: '').trim()
+            }
+        }
+        if (!lotusMapsKey) {
+            lotusMapsKey = (System.getenv('MAPS_API_KEY') ?: '').trim()
+        }
+
         android {
+            defaultConfig {
+                manifestPlaceholders.put('MAPS_API_KEY', lotusMapsKey)
+            }
             androidResources {
                 ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!optional:!licences:!*stmary*:!*eufb*'
             }

@@ -1112,40 +1112,33 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             }
         }));
         IMapsProvider.IMapView map = mapView;
-        new Thread(() -> {
-            try {
-                map.onCreate(null);
-            } catch (Exception e) {
-                //this will cause exception, but will preload google maps?
-            }
-            AndroidUtilities.runOnUIThread(() -> {
-                if (mapView != null && getParentActivity() != null) {
-                    try {
-                        map.onCreate(null);
-                        ApplicationLoader.getMapsProvider().initializeMaps(ApplicationLoader.applicationContext);
-                        mapView.getMapAsync(map1 -> {
-                            this.map = map1;
-                            int themeResId = getMapThemeResId();
-                            if (themeResId != 0) {
-                                currentMapStyleDark = true;
-                                IMapsProvider.IMapStyleOptions style = ApplicationLoader.getMapsProvider().loadRawResourceStyle(ApplicationLoader.applicationContext, themeResId);
-                                this.map.setMapStyle(style);
-                            }
-                            this.map.setPadding(dp(70), 0, dp(70), getMapBottomPadding());
-                            onMapInit();
-                            // the map's GL surface is there once the map is
-                            AndroidUtilities.runOnUIThread(this::pokeMapSnapshot);
-                        });
-                        mapsInitialized = true;
-                        if (onResumeCalled) {
-                            mapView.onResume();
+        AndroidUtilities.runOnUIThread(() -> {
+            if (mapView != null && getParentActivity() != null) {
+                try {
+                    ApplicationLoader.getMapsProvider().initializeMaps(ApplicationLoader.applicationContext);
+                    map.onCreate(null);
+                    mapView.getMapAsync(map1 -> {
+                        this.map = map1;
+                        int themeResId = getMapThemeResId();
+                        if (themeResId != 0) {
+                            currentMapStyleDark = true;
+                            IMapsProvider.IMapStyleOptions style = ApplicationLoader.getMapsProvider().loadRawResourceStyle(ApplicationLoader.applicationContext, themeResId);
+                            this.map.setMapStyle(style);
                         }
-                    } catch (Exception e) {
-                        FileLog.e(e);
+                        this.map.setPadding(dp(70), 0, dp(70), getMapBottomPadding());
+                        onMapInit();
+                        // the map's GL surface is there once the map is
+                        AndroidUtilities.runOnUIThread(this::pokeMapSnapshot);
+                    });
+                    mapsInitialized = true;
+                    if (onResumeCalled) {
+                        mapView.onResume();
                     }
+                } catch (Exception e) {
+                    FileLog.e(e);
                 }
-            });
-        }).start();
+            }
+        });
 
         if (messageObject == null && chatLocation == null) {
             if (chat != null && locationType == LOCATION_TYPE_GROUP && dialogId != 0) {
@@ -1378,9 +1371,11 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                 canvas.translate(captureRect.left, captureRect.top);
                 mapTexture.draw(canvas);
                 canvas.restore();
-            } else if (mapSnapshot != null) {
+            } else if (mapSnapshot != null && mapSnapshot.hasSurface()) {
                 captureRect.set(map.getX(), map.getY(), map.getX() + map.getWidth(), map.getY() + map.getHeight());
                 mapSnapshot.draw(canvas, captureRect, map.getAlpha());
+            } else {
+                drawCapturedChild(canvas, map);
             }
         }
         drawCapturedChild(canvas, markerImageView);
@@ -1433,7 +1428,9 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         if ((mapTexture == null || !mapTexture.isAttachedToWindow()) && !mapSnapshot.hasSurface()) {
             attachMapSurface();
         }
-        if (mapTexture == null) {
+        if (mapTexture == null && !mapSnapshot.hasSurface()) {
+            glassEngine.invalidate();
+        } else if (mapTexture == null) {
             mapSnapshot.poke();
         } else {
             listenMapTexture();

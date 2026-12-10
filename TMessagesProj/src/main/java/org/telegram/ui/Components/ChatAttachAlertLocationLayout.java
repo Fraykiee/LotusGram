@@ -654,41 +654,34 @@ public class ChatAttachAlertLocationLayout extends ChatAttachAlert.AttachAlertLa
             return origMethod.call(ev);
         });
         final IMapsProvider.IMapView map = mapView;
-        new Thread(() -> {
-            try {
-                map.onCreate(null);
-            } catch (Exception e) {
-                //this will cause exception, but will preload google maps?
-            }
-            AndroidUtilities.runOnUIThread(() -> {
-                if (mapView != null && getParentActivity() != null) {
-                    try {
-                        map.onCreate(null);
-                        ApplicationLoader.getMapsProvider().initializeMaps(ApplicationLoader.applicationContext);
-                        mapView.getMapAsync(map1 -> {
-                            this.map = map1;
-                            this.map.setOnMapLoadedCallback(() -> AndroidUtilities.runOnUIThread(() -> {
-                                loadingMapView.setTag(1);
-                                loadingMapView.animate().alpha(0.0f).setDuration(180).start();
-                                pokeMapSnapshot();
-                            }));
-                            if (isActiveThemeDark()) {
-                                currentMapStyleDark = true;
-                                IMapsProvider.IMapStyleOptions style = ApplicationLoader.getMapsProvider().loadRawResourceStyle(ApplicationLoader.applicationContext, R.raw.mapstyle_night);
-                                this.map.setMapStyle(style);
-                            }
-                            onMapInit();
-                        });
-                        mapsInitialized = true;
-                        if (onResumeCalled) {
-                            mapView.onResume();
+        AndroidUtilities.runOnUIThread(() -> {
+            if (mapView != null && getParentActivity() != null) {
+                try {
+                    ApplicationLoader.getMapsProvider().initializeMaps(ApplicationLoader.applicationContext);
+                    map.onCreate(null);
+                    mapView.getMapAsync(map1 -> {
+                        this.map = map1;
+                        this.map.setOnMapLoadedCallback(() -> AndroidUtilities.runOnUIThread(() -> {
+                            loadingMapView.setTag(1);
+                            loadingMapView.animate().alpha(0.0f).setDuration(180).start();
+                            pokeMapSnapshot();
+                        }));
+                        if (isActiveThemeDark()) {
+                            currentMapStyleDark = true;
+                            IMapsProvider.IMapStyleOptions style = ApplicationLoader.getMapsProvider().loadRawResourceStyle(ApplicationLoader.applicationContext, R.raw.mapstyle_night);
+                            this.map.setMapStyle(style);
                         }
-                    } catch (Exception e) {
-                        FileLog.e(e);
+                        onMapInit();
+                    });
+                    mapsInitialized = true;
+                    if (onResumeCalled) {
+                        mapView.onResume();
                     }
+                } catch (Exception e) {
+                    FileLog.e(e);
                 }
-            });
-        }).start();
+            }
+        });
 
         markerImageView = new ImageView(context);
         markerImageView.setImageResource(R.drawable.map_pin2);
@@ -919,7 +912,11 @@ public class ChatAttachAlertLocationLayout extends ChatAttachAlert.AttachAlertLa
 
     /** The map changes (a touch, a camera move, tiles loaded): a GL map's surface is copied on every frame for a while. */
     private void pokeMapSnapshot() {
-        if (mapSnapshot == null || mapView == null || mapDrawsAsView) {
+        if (mapSnapshot == null || mapView == null) {
+            return;
+        }
+        if (mapDrawsAsView) {
+            invalidateGlass();
             return;
         }
         if ((mapTexture == null || !mapTexture.isAttachedToWindow()) && !mapSnapshot.hasSurface()) {

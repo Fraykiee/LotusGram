@@ -104,7 +104,7 @@ public class ApplicationLoader extends Application {
     }
 
     protected IMapsProvider onCreateMapsProvider() {
-        return new GoogleMapsProvider();
+        return new LotusOsmMapsProvider();
     }
 
     public static PushListenerController.IPushListenerServiceProvider getPushProvider() {
@@ -455,7 +455,7 @@ public class ApplicationLoader extends Application {
         if (level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_BACKGROUND) {
             try {
                 org.telegram.utils.lotus.LotusIconPackManager.getInstance().trimMemory();
-                GoogleMapsProvider.trimTileCache();
+                LotusOsmMapsProvider.trimTileCache();
             } catch (Throwable ignore) {
             }
         }
