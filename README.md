@@ -76,31 +76,11 @@ Upstream strings are maintained on the [official Telegram translation platform](
 
 ## Developers
 
-<table align="center">
-  <tr>
-    <td align="center" width="160">
-      <a href="https://github.com/Fraykiee">
-        <img src="https://avatars.githubusercontent.com/u/237289911?v=4" width="76" alt="Fraykiee" /><br />
-        <sub><b>Fraykiee</b></sub>
-      </a><br />
-      <sub>Lead Developer</sub>
-    </td>
-    <td align="center" width="160">
-      <a href="https://github.com/Merestik">
-        <img src="https://avatars.githubusercontent.com/u/215521892?v=4" width="76" alt="Merestik" /><br />
-        <sub><b>Merestik</b></sub>
-      </a><br />
-      <sub>Developer</sub>
-    </td>
-    <td align="center" width="160">
-      <a href="https://github.com/slowenjoyshow">
-        <img src="https://avatars.githubusercontent.com/u/302188375?v=4" width="76" alt="Ivan Krastcev" /><br />
-        <sub><b>Ivan Krastcev</b></sub>
-      </a><br />
-      <sub>Developer</sub>
-    </td>
-  </tr>
-</table>
+| | Developer | Role |
+|:-:|-----------|------|
+| <a href="https://github.com/Fraykiee"><img src="https://wsrv.nl/?url=avatars.githubusercontent.com/u/237289911%3Fv%3D4&w=128&h=128&fit=cover&mask=circle&output=png" width="36" height="36" alt="Fraykiee"></a> | [**Fraykiee**](https://github.com/Fraykiee) (`@Fraykiee`) | Lead Developer |
+| <a href="https://github.com/Merestik"><img src="https://wsrv.nl/?url=avatars.githubusercontent.com/u/215521892%3Fv%3D4&w=128&h=128&fit=cover&mask=circle&output=png" width="36" height="36" alt="Merestik"></a> | [**Merestik**](https://github.com/Merestik) (`@Merestik`) | Developer |
+| <a href="https://github.com/slowenjoyshow"><img src="https://wsrv.nl/?url=avatars.githubusercontent.com/u/302188375%3Fv%3D4&w=128&h=128&fit=cover&mask=circle&output=png" width="36" height="36" alt="Ivan Krastcev"></a> | [**Ivan Krastcev**](https://github.com/slowenjoyshow) (`@slowenjoyshow`) | Developer |
 
 ## Credits
 
