@@ -88,6 +88,10 @@ public final class SharedSettings {
     public static final BooleanSetting lotusSaveTtlMedia =
         BooleanSetting.of("lotus_save_ttl_media", false);
 
+    // Use Yandex Maps tiles (EPSG:3395) instead of OpenStreetMap in the built-in map view
+    public static final BooleanSetting lotusUseYandexMaps =
+        BooleanSetting.of("lotus_use_yandex_maps", false);
+
     // Hide News tab in main bottom bar (long-press News tab or toggle in Navigation settings)
     public static final BooleanSetting hideNewsTab =
         BooleanSetting.of("lotus_hide_news_tab", false);

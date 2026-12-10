@@ -53,6 +53,7 @@ public class LotusGeneralActivity extends UniversalFragment implements Notificat
     private static final int ID_MUSIC_RPC_ENABLE = 14;
     private static final int ID_MUSIC_RPC_HIDE_GHOST = 15;
     private static final int ID_MUSIC_RPC_ACCESS = 16;
+    private static final int ID_USE_YANDEX_MAPS = 17;
 
     @Override
     public boolean onFragmentCreate() {
@@ -150,6 +151,13 @@ public class LotusGeneralActivity extends UniversalFragment implements Notificat
                     getString(accessGranted ? R.string.LotusMusicRpcExternalGranted : R.string.LotusMusicRpcExternalPrompt),
                     null));
         }
+
+        items.add(UItem.asHeader(getString(R.string.LotusMapsSection)));
+        items.add(LotusSettingsUI.LotusToggleCell.Factory.of(
+                ID_USE_YANDEX_MAPS, R.drawable.msg_location, 0xFFFC3F1D,
+                getString(R.string.LotusUseYandexMaps),
+                getString(R.string.LotusUseYandexMapsInfo),
+                SharedSettings.lotusUseYandexMaps.get()));
 
         items.add(UItem.asHeader(getString(R.string.LotusDownloadSpeedBoost)));
         String[] boostLabels = {
@@ -262,6 +270,10 @@ public class LotusGeneralActivity extends UniversalFragment implements Notificat
                     }
                 }
                 return;
+            case ID_USE_YANDEX_MAPS:
+                SharedSettings.lotusUseYandexMaps.toggle();
+                org.telegram.messenger.LotusOsmMapsProvider.trimTileCache();
+                break;
             case ID_FILTER_ZALGO:
                 SharedSettings.filterZalgo.toggle();
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);

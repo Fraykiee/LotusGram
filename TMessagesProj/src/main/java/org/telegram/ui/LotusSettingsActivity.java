@@ -228,6 +228,9 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
         searchIndex.add(new SearchEntry(getString(R.string.LotusGeneral), getString(R.string.LotusHubGeneralDesc),
                 "general общие скорость загрузки boost бекап backup экспорт чата html json фоновый сервис id dc",
                 R.drawable.msg_settings, 0xFF8A96A6, ID_GENERAL));
+        searchIndex.add(new SearchEntry(getString(R.string.LotusUseYandexMaps), getString(R.string.LotusUseYandexMapsInfo),
+                "yandex яндекс карты maps geo геопозиция локация osm openstreetmap спутник",
+                R.drawable.msg_location, 0xFFFC3F1D, ID_GENERAL));
     }
 
     private void updateSearchResults(String query) {

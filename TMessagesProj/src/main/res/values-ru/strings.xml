@@ -911,6 +911,9 @@
     <string name="LotusSupportFooter">Спасибо за поддержку разработки LotusGram!</string>
     <string name="LotusYes">Да</string>
     <string name="LotusNo">Нет</string>
+    <string name="LotusMapsSection">Карты</string>
+    <string name="LotusUseYandexMaps">Использовать Яндекс Карты</string>
+    <string name="LotusUseYandexMapsInfo">Отображать геопозиции на тайлах Яндекс Карт (светлая, тёмная тема, спутник и гибрид) вместо OpenStreetMap</string>
     <string name="AppIconLotusSakura">Сакура</string>
     <string name="AppIconLotusMidnight">Полночь</string>
     <string name="AppIconLotusNeon">Неон</string>

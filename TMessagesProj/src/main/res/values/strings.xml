@@ -12823,6 +12823,9 @@
     <string name="LotusSupportFooter">Thank you for supporting LotusGram development!</string>
     <string name="LotusYes">Yes</string>
     <string name="LotusNo">No</string>
+    <string name="LotusMapsSection">Maps</string>
+    <string name="LotusUseYandexMaps">Use Yandex Maps</string>
+    <string name="LotusUseYandexMapsInfo">Render location maps with Yandex Maps tiles (light, dark, satellite, hybrid) instead of OpenStreetMap</string>
     <string name="AppIconLotusSakura">Lotus Sakura</string>
     <string name="AppIconLotusMidnight">Lotus Midnight</string>
     <string name="AppIconLotusNeon">Lotus Neon</string>

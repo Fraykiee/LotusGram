@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat;
 import androidx.core.util.Consumer;
 
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.utils.settings.SharedSettings;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -66,7 +67,9 @@ public class LotusOsmMapsProvider implements IMapsProvider {
     private static final float MIN_ZOOM = 2.0f;
     private static final float MAX_ZOOM = 21.0f;
     private static final int MAX_TILE_ZOOM = 19;
+    private static final int MAX_SATELLITE_TILE_ZOOM = 18;
     private static final double MAX_LATITUDE = 85.05112878;
+    private static final double WGS84_E = 0.0818191908426;
     private static final int MAX_TILE_BYTES = 1024 * 1024;
     private static final long FAILED_TILE_RETRY_MS = 3500L;
 
@@ -199,9 +202,42 @@ public class LotusOsmMapsProvider implements IMapsProvider {
         return ((wrapLng(lng) + 180.0) / 360.0) * worldPx;
     }
 
-    private static double latToWorldY(double lat, double worldPx) {
+    private static boolean isYandexMapsEnabled() {
+        try {
+            return SharedSettings.lotusUseYandexMaps.get();
+        } catch (Throwable ignore) {
+            return false;
+        }
+    }
+
+    private static String resolveYandexLang() {
+        try {
+            Locale locale = LocaleController.getInstance().getCurrentLocale();
+            String lang = locale != null ? locale.getLanguage() : null;
+            if ("ru".equalsIgnoreCase(lang) || "be".equalsIgnoreCase(lang)
+                    || "uk".equalsIgnoreCase(lang) || "kk".equalsIgnoreCase(lang)) {
+                return "ru_RU";
+            }
+            if ("tr".equalsIgnoreCase(lang)) {
+                return "tr_TR";
+            }
+        } catch (Throwable ignore) {
+        }
+        return "en_US";
+    }
+
+    private static double latToWorldY(double lat, double worldPx, boolean yandex) {
         double sinLat = Math.sin(Math.toRadians(clampLat(lat)));
-        double y = 0.5 - Math.log((1.0 + sinLat) / (1.0 - sinLat)) / (4.0 * Math.PI);
+        double y;
+        if (yandex) {
+            // Ellipsoidal Mercator (WGS84 / EPSG:3395) used by Yandex Maps tiles
+            double eSin = WGS84_E * sinLat;
+            y = 0.5 - (Math.log((1.0 + sinLat) / (1.0 - sinLat))
+                    - WGS84_E * Math.log((1.0 + eSin) / (1.0 - eSin))) / (4.0 * Math.PI);
+        } else {
+            // Spherical Web Mercator (EPSG:3857) used by OpenStreetMap & Esri
+            y = 0.5 - Math.log((1.0 + sinLat) / (1.0 - sinLat)) / (4.0 * Math.PI);
+        }
         return Math.max(0.0, Math.min(1.0, y)) * worldPx;
     }
 
@@ -209,12 +245,38 @@ public class LotusOsmMapsProvider implements IMapsProvider {
         return wrapLng((wx / worldPx) * 360.0 - 180.0);
     }
 
-    private static double worldYToLat(double wy, double worldPx) {
+    private static double worldYToLat(double wy, double worldPx, boolean yandex) {
+        if (yandex) {
+            double psi = Math.PI * (1.0 - 2.0 * (wy / worldPx));
+            double phi = 2.0 * Math.atan(Math.exp(psi)) - Math.PI / 2.0;
+            for (int i = 0; i < 6; i++) {
+                double sinPhi = Math.sin(phi);
+                double eSin = WGS84_E * sinPhi;
+                double next = 2.0 * Math.atan(Math.exp(psi)
+                        * Math.pow((1.0 + eSin) / (1.0 - eSin), WGS84_E * 0.5)) - Math.PI / 2.0;
+                if (Math.abs(next - phi) < 1e-11) {
+                    phi = next;
+                    break;
+                }
+                phi = next;
+            }
+            return clampLat(Math.toDegrees(phi));
+        }
         double n = Math.PI - (2.0 * Math.PI * (wy / worldPx));
         return clampLat(Math.toDegrees(Math.atan(Math.sinh(n))));
     }
 
-    private static String styleKeyFor(int mapType, boolean dark, boolean labelsOnly) {
+    private static String styleKeyFor(boolean yandex, int mapType, boolean dark, boolean labelsOnly) {
+        if (yandex) {
+            String lang = resolveYandexLang();
+            if (labelsOnly) {
+                return "ya_skl_" + lang;
+            }
+            if (mapType == MAP_TYPE_SATELLITE || mapType == MAP_TYPE_HYBRID) {
+                return "ya_sat";
+            }
+            return (dark ? "ya_drk_" : "ya_lgt_") + lang;
+        }
         if (labelsOnly) {
             return "esri_lbl";
         }
@@ -225,7 +287,31 @@ public class LotusOsmMapsProvider implements IMapsProvider {
         return "osm";
     }
 
-    private static String[] buildMirrorUrls(int mapType, boolean dark, boolean labelsOnly, int x, int y, int zoom) {
+    private static String[] buildMirrorUrls(boolean yandex, int mapType, boolean dark, boolean labelsOnly, int x, int y, int zoom) {
+        if (yandex) {
+            String lang = resolveYandexLang();
+            if (labelsOnly) {
+                return new String[]{
+                        String.format(Locale.US, "https://core-renderer-tiles.maps.yandex.net/tiles?l=skl&x=%d&y=%d&z=%d&scale=2&lang=%s", x, y, zoom, lang),
+                        String.format(Locale.US, "https://core-renderer-tiles.maps.yandex.net/tiles?l=skl&x=%d&y=%d&z=%d&lang=%s", x, y, zoom, lang)
+                };
+            }
+            if (mapType == MAP_TYPE_SATELLITE || mapType == MAP_TYPE_HYBRID) {
+                return new String[]{
+                        String.format(Locale.US, "https://core-sat.maps.yandex.net/tiles?l=sat&x=%d&y=%d&z=%d&lang=%s", x, y, zoom, lang)
+                };
+            }
+            if (dark) {
+                return new String[]{
+                        String.format(Locale.US, "https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x=%d&y=%d&z=%d&scale=2&lang=%s&theme=dark", x, y, zoom, lang),
+                        String.format(Locale.US, "https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x=%d&y=%d&z=%d&lang=%s&theme=dark", x, y, zoom, lang)
+                };
+            }
+            return new String[]{
+                    String.format(Locale.US, "https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x=%d&y=%d&z=%d&scale=2&lang=%s", x, y, zoom, lang),
+                    String.format(Locale.US, "https://core-renderer-tiles.maps.yandex.net/tiles?l=map&x=%d&y=%d&z=%d&lang=%s", x, y, zoom, lang)
+            };
+        }
         char sub = (char) ('a' + ((x + y) % 3));
         if (labelsOnly) {
             return new String[]{
@@ -835,11 +921,12 @@ public class LotusOsmMapsProvider implements IMapsProvider {
         }
 
         private void panByPixels(float dx, float dy) {
+            boolean yandex = isYandexMapsEnabled();
             double worldPx = getWorldSizePx(zoom);
             double wx = lngToWorldX(centerLng, worldPx) + dx;
-            double wy = Math.max(0.0, Math.min(worldPx, latToWorldY(centerLat, worldPx) + dy));
+            double wy = Math.max(0.0, Math.min(worldPx, latToWorldY(centerLat, worldPx, yandex) + dy));
             centerLng = worldXToLng(wx, worldPx);
-            centerLat = worldYToLat(wy, worldPx);
+            centerLat = worldYToLat(wy, worldPx, yandex);
             notifyCameraMoved();
         }
 
@@ -848,24 +935,26 @@ public class LotusOsmMapsProvider implements IMapsProvider {
             if (Math.abs(clamped - zoom) < 0.0001f) {
                 return;
             }
+            boolean yandex = isYandexMapsEnabled();
             LatLng before = screenToLatLng(focusX, focusY);
             zoom = clamped;
             double worldPx = getWorldSizePx(zoom);
             double focusWorldX = lngToWorldX(before.longitude, worldPx);
-            double focusWorldY = latToWorldY(before.latitude, worldPx);
+            double focusWorldY = latToWorldY(before.latitude, worldPx, yandex);
             double centerWorldX = focusWorldX + (getViewportCenterX() - focusX);
             double centerWorldY = Math.max(0.0, Math.min(worldPx, focusWorldY + (getViewportCenterY() - focusY)));
             centerLng = worldXToLng(centerWorldX, worldPx);
-            centerLat = worldYToLat(centerWorldY, worldPx);
+            centerLat = worldYToLat(centerWorldY, worldPx, yandex);
             notifyCameraMoved();
         }
 
         Point latLngToScreen(LatLng latLng) {
+            boolean yandex = isYandexMapsEnabled();
             double worldPx = getWorldSizePx(zoom);
             double centerWx = lngToWorldX(centerLng, worldPx);
-            double centerWy = latToWorldY(centerLat, worldPx);
+            double centerWy = latToWorldY(centerLat, worldPx, yandex);
             double targetWx = lngToWorldX(latLng.longitude, worldPx);
-            double targetWy = latToWorldY(latLng.latitude, worldPx);
+            double targetWy = latToWorldY(latLng.latitude, worldPx, yandex);
 
             double dx = targetWx - centerWx;
             if (dx > worldPx / 2.0) {
@@ -881,10 +970,11 @@ public class LotusOsmMapsProvider implements IMapsProvider {
         }
 
         private LatLng screenToLatLng(float sx, float sy) {
+            boolean yandex = isYandexMapsEnabled();
             double worldPx = getWorldSizePx(zoom);
             double wx = lngToWorldX(centerLng, worldPx) + (sx - getViewportCenterX());
-            double wy = Math.max(0.0, Math.min(worldPx, latToWorldY(centerLat, worldPx) + (sy - getViewportCenterY())));
-            return new LatLng(worldYToLat(wy, worldPx), worldXToLng(wx, worldPx));
+            double wy = Math.max(0.0, Math.min(worldPx, latToWorldY(centerLat, worldPx, yandex) + (sy - getViewportCenterY())));
+            return new LatLng(worldYToLat(wy, worldPx, yandex), worldXToLng(wx, worldPx));
         }
 
         private boolean handleMarkerTap(float tapX, float tapY) {
@@ -939,9 +1029,10 @@ public class LotusOsmMapsProvider implements IMapsProvider {
                 targetLng = wrapLng(c.longitude);
                 int availW = Math.max(AndroidUtilities.dp(48), getWidth() - padLeft - padRight - update.padding * 2);
                 int availH = Math.max(AndroidUtilities.dp(48), getHeight() - padTop - padBottom - update.padding * 2);
+                boolean yandex = isYandexMapsEnabled();
                 double world0 = getTileSizePx();
                 double spanX = Math.abs(lngToWorldX(b.maxLng, world0) - lngToWorldX(b.minLng, world0));
-                double spanY = Math.abs(latToWorldY(b.minLat, world0) - latToWorldY(b.maxLat, world0));
+                double spanY = Math.abs(latToWorldY(b.minLat, world0, yandex) - latToWorldY(b.maxLat, world0, yandex));
                 float zoomX = spanX > 1e-6 ? (float) (Math.log(availW / spanX) / Math.log(2.0)) : MAX_ZOOM - 4f;
                 float zoomY = spanY > 1e-6 ? (float) (Math.log(availH / spanY) / Math.log(2.0)) : MAX_ZOOM - 4f;
                 targetZoom = clampZoom(Math.min(zoomX, zoomY));
@@ -1099,14 +1190,18 @@ public class LotusOsmMapsProvider implements IMapsProvider {
         }
 
         private void drawTileLayer(Canvas canvas, int width, int height, boolean labelsOnly, int gridColor) {
-            int tileZoom = Math.max(0, Math.min(MAX_TILE_ZOOM, (int) Math.floor(zoom)));
+            boolean yandex = isYandexMapsEnabled();
+            int maxZ = (!labelsOnly && (mapType == MAP_TYPE_SATELLITE || mapType == MAP_TYPE_HYBRID))
+                    ? MAX_SATELLITE_TILE_ZOOM
+                    : MAX_TILE_ZOOM;
+            int tileZoom = Math.max(0, Math.min(maxZ, (int) Math.floor(zoom)));
             int tilesPerSide = 1 << tileZoom;
 
             double worldPx = getWorldSizePx(zoom);
             double tileSpanPx = worldPx / tilesPerSide;
 
             double centerWx = lngToWorldX(centerLng, worldPx);
-            double centerWy = latToWorldY(centerLat, worldPx);
+            double centerWy = latToWorldY(centerLat, worldPx, yandex);
             double originWorldX = centerWx - getViewportCenterX();
             double originWorldY = centerWy - getViewportCenterY();
 
@@ -1115,8 +1210,9 @@ public class LotusOsmMapsProvider implements IMapsProvider {
             int minTy = Math.max(0, (int) Math.floor(originWorldY / tileSpanPx) - 1);
             int maxTy = Math.min(tilesPerSide - 1, (int) Math.floor((originWorldY + height) / tileSpanPx) + 1);
 
-            String styleKey = styleKeyFor(mapType, darkTheme, labelsOnly);
-            Paint activeTilePaint = (!labelsOnly && mapType == MAP_TYPE_NORMAL && darkTheme) ? darkTilePaint : tilePaint;
+            String styleKey = styleKeyFor(yandex, mapType, darkTheme, labelsOnly);
+            // Yandex serves native dark tiles (&theme=dark); OSM uses the GPU dark ColorMatrix filter
+            Paint activeTilePaint = (!yandex && !labelsOnly && mapType == MAP_TYPE_NORMAL && darkTheme) ? darkTilePaint : tilePaint;
 
             if (!labelsOnly && gridColor != 0) {
                 gridPaint.setColor(gridColor);
@@ -1153,7 +1249,7 @@ public class LotusOsmMapsProvider implements IMapsProvider {
                                 canvas.drawLine(left, top, right, top, gridPaint);
                             }
                         }
-                        requestTileAsync(cacheKey, mapType, darkTheme, labelsOnly, wrappedTx, ty, tileZoom);
+                        requestTileAsync(cacheKey, yandex, mapType, darkTheme, labelsOnly, wrappedTx, ty, tileZoom);
                     }
                 }
             }
@@ -1184,7 +1280,7 @@ public class LotusOsmMapsProvider implements IMapsProvider {
             return false;
         }
 
-        private void requestTileAsync(String cacheKey, int reqMapType, boolean reqDark, boolean labelsOnly,
+        private void requestTileAsync(String cacheKey, boolean reqYandex, int reqMapType, boolean reqDark, boolean labelsOnly,
                                       int x, int y, int z) {
             if (destroyed) {
                 return;
@@ -1205,7 +1301,7 @@ public class LotusOsmMapsProvider implements IMapsProvider {
                     byte[] diskBytes = readFileBytes(diskFile);
                     Bitmap bmp = decodeValidTileBitmap(diskBytes);
                     if (bmp == null) {
-                        for (String url : buildMirrorUrls(reqMapType, reqDark, labelsOnly, x, y, z)) {
+                        for (String url : buildMirrorUrls(reqYandex, reqMapType, reqDark, labelsOnly, x, y, z)) {
                             byte[] netBytes = fetchTileBytes(url);
                             bmp = decodeValidTileBitmap(netBytes);
                             if (bmp != null) {
@@ -1304,9 +1400,14 @@ public class LotusOsmMapsProvider implements IMapsProvider {
         }
 
         private void drawAttribution(Canvas canvas, int width, int height) {
-            String label = (mapType == MAP_TYPE_SATELLITE || mapType == MAP_TYPE_HYBRID)
-                    ? "© Esri · OpenStreetMap"
-                    : "© OpenStreetMap";
+            String label;
+            if (isYandexMapsEnabled()) {
+                label = "ru_RU".equals(resolveYandexLang()) ? "© Яндекс Карты" : "© Yandex Maps";
+            } else {
+                label = (mapType == MAP_TYPE_SATELLITE || mapType == MAP_TYPE_HYBRID)
+                        ? "© Esri · OpenStreetMap"
+                        : "© OpenStreetMap";
+            }
             float textW = attributionPaint.measureText(label);
             float padH = AndroidUtilities.dp(5);
             float padV = AndroidUtilities.dp(2.5f);
