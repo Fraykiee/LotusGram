@@ -28,8 +28,8 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 @Keep
 public class PushListenerController {
@@ -44,25 +44,41 @@ public class PushListenerController {
     public @interface PushType {}
 
     public static final int NOTIFICATION_ID = 1;
-    private static CountDownLatch countDownLatch = new CountDownLatch(1);
+
+    public static boolean hasRegisteredFirebasePush(int account) {
+        return SharedConfig.pushType == PUSH_TYPE_FIREBASE
+                && !TextUtils.isEmpty(SharedConfig.pushString)
+                && SharedConfig.pushAuthKey != null
+                && UserConfig.getInstance(account).registeredForPush
+                && ApplicationLoader.getPushProvider().getPushType() == PUSH_TYPE_FIREBASE
+                && ApplicationLoader.getPushProvider().hasServices();
+    }
 
     public static void sendRegistrationToServer(@PushType int pushType, String token) {
-        Utilities.stageQueue.postRunnable(() -> {
+        AndroidUtilities.runOnUIThread(() -> {
             ConnectionsManager.setRegId(token, pushType, SharedConfig.pushStringStatus);
             if (token == null) {
                 return;
             }
+            boolean tokenChanged = pushType != SharedConfig.pushType || !TextUtils.equals(SharedConfig.pushString, token);
+            if (tokenChanged) {
+                // Invalidate the old registrations before persisting the new token.
+                for (int a : UserConfig.getKnownActiveSlots()) {
+                    UserConfig userConfig = UserConfig.getInstance(a);
+                    userConfig.registeredForPush = false;
+                    userConfig.getPreferences().edit().putBoolean("registeredForPush", false).apply();
+                }
+                SharedConfig.pushString = token;
+                SharedConfig.pushType = pushType;
+                SharedConfig.saveConfig();
+            }
             boolean sendStat = false;
-            if (SharedConfig.pushStringGetTimeStart != 0 && SharedConfig.pushStringGetTimeEnd != 0 && (!SharedConfig.pushStatSent || !TextUtils.equals(SharedConfig.pushString, token))) {
+            if (SharedConfig.pushStringGetTimeStart != 0 && SharedConfig.pushStringGetTimeEnd != 0 && (!SharedConfig.pushStatSent || tokenChanged)) {
                 sendStat = true;
                 SharedConfig.pushStatSent = false;
             }
-            SharedConfig.pushString = token;
-            SharedConfig.pushType = pushType;
-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            for (int a : UserConfig.getKnownActiveSlots()) {
                 UserConfig userConfig = UserConfig.getInstance(a);
-                userConfig.registeredForPush = false;
-                userConfig.saveConfig(false);
                 if (userConfig.getClientUserId() != 0) {
                     final int currentAccount = a;
                     if (sendStat) {
@@ -87,8 +103,12 @@ public class PushListenerController {
                         SharedConfig.saveConfig();
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
                     }
-                    AndroidUtilities.runOnUIThread(() -> MessagesController.getInstance(currentAccount).registerForPush(pushType, token));
+                    MessagesController.getInstance(currentAccount).registerForPush(pushType, token);
                 }
+            }
+            if (tokenChanged) {
+                ConnectionsManager.syncPushConnectionsForBackgroundService();
+                ApplicationLoader.startPushService();
             }
         });
     }
@@ -99,6 +119,7 @@ public class PushListenerController {
             FileLog.d(tag + " PRE START PROCESSING");
         }
         long receiveTime = SystemClock.elapsedRealtime();
+        CountDownLatch countDownLatch = new CountDownLatch(1);
         AndroidUtilities.runOnUIThread(() -> {
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d(tag + " PRE INIT APP");
@@ -114,6 +135,7 @@ public class PushListenerController {
                 int currentAccount = -1;
                 String loc_key = null;
                 String jsonString = null;
+                boolean notificationQueued = false;
                 try {
                     byte[] bytes = Base64.decode(data, Base64.URL_SAFE);
                     NativeByteBuffer buffer = new NativeByteBuffer(bytes.length);
@@ -130,7 +152,7 @@ public class PushListenerController {
                     if (!Arrays.equals(SharedConfig.pushAuthKeyId, inAuthKeyId)) {
                         onDecryptError();
                         if (BuildVars.LOGS_ENABLED) {
-                            FileLog.d(String.format(Locale.US, tag + " DECRYPT ERROR 2 k1=%s k2=%s, key=%s", Utilities.bytesToHex(SharedConfig.pushAuthKeyId), Utilities.bytesToHex(inAuthKeyId), Utilities.bytesToHex(SharedConfig.pushAuthKey)));
+                            FileLog.d(tag + " push key ID mismatch");
                         }
                         return;
                     }
@@ -145,7 +167,7 @@ public class PushListenerController {
                     if (!Utilities.arraysEquals(messageKey, 0, messageKeyFull, 8)) {
                         onDecryptError();
                         if (BuildVars.LOGS_ENABLED) {
-                            FileLog.d(String.format(tag + " DECRYPT ERROR 3, key = %s", Utilities.bytesToHex(SharedConfig.pushAuthKey)));
+                            FileLog.d(tag + " push message key mismatch");
                         }
                         return;
                     }
@@ -157,7 +179,6 @@ public class PushListenerController {
                     JSONObject json = new JSONObject(jsonString);
 
                     if (ApplicationLoader.applicationLoaderInstance != null && ApplicationLoader.applicationLoaderInstance.consumePush(currentAccount, json)) {
-                        countDownLatch.countDown();
                         return;
                     }
 
@@ -210,7 +231,6 @@ public class PushListenerController {
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d(tag + " ACCOUNT NOT FOUND");
                         }
-                        countDownLatch.countDown();
                         return;
                     }
                     final int accountFinal = currentAccount = account;
@@ -218,7 +238,6 @@ public class PushListenerController {
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d(tag + " ACCOUNT NOT ACTIVATED");
                         }
-                        countDownLatch.countDown();
                         return;
                     }
                     if (BuildVars.LOGS_ENABLED) {
@@ -233,7 +252,6 @@ public class PushListenerController {
                             NotificationsController.getInstance(currentAccount).showTonConnectNotification(dapp, time);
                             ConnectionsManager.onInternalPushReceived(currentAccount);
                             ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
-                            countDownLatch.countDown();
                             return;
                         }
                         case "DC_UPDATE": {
@@ -241,14 +259,12 @@ public class PushListenerController {
                             String addr = custom.getString("addr");
                             String[] parts = addr.split(":");
                             if (parts.length != 2) {
-                                countDownLatch.countDown();
                                 return;
                             }
                             String ip = parts[0];
                             int port = Integer.parseInt(parts[1]);
                             ConnectionsManager.getInstance(currentAccount).applyDatacenterAddress(dc, ip, port);
                             ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
-                            countDownLatch.countDown();
                             return;
                         }
                         case "MESSAGE_ANNOUNCEMENT": {
@@ -263,7 +279,6 @@ public class PushListenerController {
                             updates.updates.add(update);
                             Utilities.stageQueue.postRunnable(() -> MessagesController.getInstance(accountFinal).processUpdates(updates, false));
                             ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
-                            countDownLatch.countDown();
                             return;
                         }
                         case "SESSION_REVOKE": {
@@ -273,12 +288,10 @@ public class PushListenerController {
                                     MessagesController.getInstance(accountFinal).performLogout(0);
                                 }
                             });
-                            countDownLatch.countDown();
                             return;
                         }
                         case "GEO_LIVE_PENDING": {
                             Utilities.stageQueue.postRunnable(() -> LocationController.getInstance(accountFinal).setNewLocationEndWatchTime());
-                            countDownLatch.countDown();
                             return;
                         }
                         case "OAUTH_REQUEST": {
@@ -318,6 +331,7 @@ public class PushListenerController {
                             arrayList.add(messageObject);
                             FileLog.d("PushListenerController push OAUTH notification to NotificationsController of " + messageOwner.dialog_id);
                             NotificationsController.getInstance(currentAccount).processNewMessages(arrayList, true, true, countDownLatch);
+                            notificationQueued = true;
                             return;
                         }
                     }
@@ -362,7 +376,6 @@ public class PushListenerController {
                     if (dialogId == 0 && "ENCRYPTED_MESSAGE".equals(loc_key)) {
                         dialogId = NotificationsController.globalSecretChatId;
                     }
-                    boolean canRelease = true;
                     if (dialogId != 0) {
                         if ("CONF_CALL_REQUEST".equals(loc_key) || "CONF_VIDEOCALL_REQUEST".equals(loc_key)) {
                             final long call_id = custom.getLong("call_id");
@@ -1501,7 +1514,6 @@ public class PushListenerController {
                                     messageObject.isStoryPushHidden = loc_key.equals("STORY_HIDDEN_AUTHOR");
                                     ArrayList<MessageObject> arrayList = new ArrayList<>();
                                     arrayList.add(messageObject);
-                                    canRelease = false;
                                     FileLog.d("PushListenerController push notification to NotificationsController of " + messageOwner.dialog_id);
                                     if (!messageObject.isStoryReactionPush && !messageObject.isReactionPush && !messageObject.isStoryMentionPush && !messageObject.isStoryPush && !messageObject.isStoryPushHidden && !mention && !pinned && msg_id > 0) {
                                         final long did = dialogId;
@@ -1509,6 +1521,7 @@ public class PushListenerController {
                                         AndroidUtilities.runOnUIThread(() -> MessagesController.getInstance(accountFinal).reportMessageDelivery(did, mid, true));
                                     }
                                     NotificationsController.getInstance(currentAccount).processNewMessages(arrayList, true, true, countDownLatch);
+                                    notificationQueued = true;
                                 }
                             } else if ("CONF_CALL_MISSED".equalsIgnoreCase(loc_key)) {
                                 final long call_id = custom.getLong("call_id");
@@ -1516,17 +1529,12 @@ public class PushListenerController {
                             }
                         }
                     }
-                    if (canRelease) {
-                        countDownLatch.countDown();
-                    }
-
                     ConnectionsManager.onInternalPushReceived(currentAccount);
                     ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
                 } catch (Throwable e) {
                     if (currentAccount != -1) {
                         ConnectionsManager.onInternalPushReceived(currentAccount);
                         ConnectionsManager.getInstance(currentAccount).resumeNetworkMaybe();
-                        countDownLatch.countDown();
                     } else {
                         onDecryptError();
                     }
@@ -1534,13 +1542,19 @@ public class PushListenerController {
                         FileLog.e("error in loc_key = " + loc_key + " json " + jsonString);
                     }
                     FileLog.e(e);
+                } finally {
+                    if (!notificationQueued) {
+                        countDownLatch.countDown();
+                    }
                 }
             });
         });
         try {
-            countDownLatch.await();
-        } catch (Throwable ignore) {
-
+            if (!countDownLatch.await(8, TimeUnit.SECONDS) && BuildVars.LOGS_ENABLED) {
+                FileLog.d(tag + " push processing timed out");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
         if (BuildVars.DEBUG_VERSION) {
             FileLog.d("finished " + tag + " service, time = " + (SystemClock.elapsedRealtime() - receiveTime));
@@ -1770,7 +1784,6 @@ public class PushListenerController {
                 ConnectionsManager.getInstance(a).resumeNetworkMaybe();
             }
         }
-        countDownLatch.countDown();
     }
 
     @Keep

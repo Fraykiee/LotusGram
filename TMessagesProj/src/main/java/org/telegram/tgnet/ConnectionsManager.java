@@ -324,7 +324,8 @@ public class ConnectionsManager extends BaseController {
         } else if (org.telegram.utils.settings.SharedSettings.backgroundService.get()) {
             return true;
         } else {
-            return MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("backgroundConnection", false);
+            return !PushListenerController.hasRegisteredFirebasePush(currentAccount)
+                    && MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("backgroundConnection", false);
         }
     }
 

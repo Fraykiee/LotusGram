@@ -364,7 +364,7 @@ public class MessagesController extends BaseController implements NotificationCe
     public boolean updatingState;
     public boolean firstGettingTask;
     public boolean registeringForPush;
-    private long lastPushRegisterSendTime;
+    private volatile long lastPushRegisterCheckTime;
     private boolean resetingDialogs;
     private TLRPC.TL_messages_peerDialogs resetDialogsPinned;
     private TLRPC.messages_Dialogs resetDialogsAll;
@@ -9095,8 +9095,10 @@ public class MessagesController extends BaseController implements NotificationCe
             AndroidUtilities.runOnUIThread(passwordCheckRunnable);
             lastPasswordCheckTime = currentTime;
         }
-        if (lastPushRegisterSendTime != 0 && Math.abs(SystemClock.elapsedRealtime() - lastPushRegisterSendTime) >= 3 * 60 * 60 * 1000) {
-            PushListenerController.sendRegistrationToServer(SharedConfig.pushType, SharedConfig.pushString);
+        long elapsed = SystemClock.elapsedRealtime();
+        if (lastPushRegisterCheckTime != 0 && elapsed - lastPushRegisterCheckTime >= 3 * 60 * 60 * 1000L) {
+            lastPushRegisterCheckTime = elapsed;
+            registerForPush(SharedConfig.pushType, SharedConfig.pushString);
         }
         getLocationController().update();
         checkPromoInfoInternal(false);
@@ -14545,14 +14547,24 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void registerForPush(@PushListenerController.PushType int pushType, String regid) {
-        if (TextUtils.isEmpty(regid) || registeringForPush || getUserConfig().getClientUserId() == 0) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            AndroidUtilities.runOnUIThread(() -> registerForPush(pushType, regid));
             return;
         }
-        if (getUserConfig().registeredForPush && regid.equals(SharedConfig.pushString)) {
+        if (TextUtils.isEmpty(regid) || registeringForPush || getUserConfig().getClientUserId() == 0
+                || pushType != SharedConfig.pushType || !regid.equals(SharedConfig.pushString)) {
             return;
+        }
+        lastPushRegisterCheckTime = SystemClock.elapsedRealtime();
+        if (getUserConfig().registeredForPush && SharedConfig.pushAuthKey != null) {
+            long registeredAt = getUserConfig().getPreferences().getLong("pushRegisteredAt", 0);
+            long age = System.currentTimeMillis() - registeredAt;
+            if (age >= 0 && age < 24 * 60 * 60 * 1000L) {
+                return;
+            }
         }
         registeringForPush = true;
-        lastPushRegisterSendTime = SystemClock.elapsedRealtime();
+        long registeredUserId = getUserConfig().getClientUserId();
         if (SharedConfig.pushAuthKey == null) {
             SharedConfig.pushAuthKey = new byte[256];
             Utilities.random.nextBytes(SharedConfig.pushAuthKey);
@@ -14573,18 +14585,28 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
             }
         }
-        getConnectionsManager().sendRequest(req, (response, error) -> {
+        getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (registeredUserId != getUserConfig().getClientUserId()) {
+                return;
+            }
+            registeringForPush = false;
+            if (pushType != SharedConfig.pushType || !regid.equals(SharedConfig.pushString)) {
+                registerForPush(SharedConfig.pushType, SharedConfig.pushString);
+                return;
+            }
             if (response instanceof TLRPC.TL_boolTrue) {
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d("account " + currentAccount + " registered for push, push type: " + pushType);
                 }
                 getUserConfig().registeredForPush = true;
-                SharedConfig.pushString = regid;
-                SharedConfig.pushType = pushType;
-                getUserConfig().saveConfig(false);
+                getUserConfig().getPreferences().edit()
+                        .putBoolean("registeredForPush", true)
+                        .putLong("pushRegisteredAt", System.currentTimeMillis())
+                        .apply();
+                getConnectionsManager().setPushConnectionEnabled(getConnectionsManager().isPushConnectionEnabled());
+                ApplicationLoader.startPushService();
             }
-            AndroidUtilities.runOnUIThread(() -> registeringForPush = false);
-        });
+        }));
     }
 
     public void loadCurrentState() {

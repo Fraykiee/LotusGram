@@ -15,7 +15,6 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
@@ -106,21 +105,13 @@ public class NotificationsService extends Service implements NotificationCenter.
         }
     }
 
-    private static boolean isLegacyPushEnabled() {
-        SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
-        if (preferences.contains("pushService")) {
-            return preferences.getBoolean("pushService", true);
-        }
-        return MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false);
-    }
-
     private void refreshFromSettings() {
         if (activeInstance != this) {
             return;
         }
         if (!SharedSettings.backgroundService.get()) {
             stopForegroundCompat();
-            if (!isLegacyPushEnabled()) {
+            if (!ApplicationLoader.isLegacyPushServiceEnabled()) {
                 stopSelf();
             }
             return;
@@ -153,7 +144,7 @@ public class NotificationsService extends Service implements NotificationCenter.
             return START_NOT_STICKY;
         }
         boolean lotusBackground = SharedSettings.backgroundService.get();
-        boolean legacyPush = isLegacyPushEnabled();
+        boolean legacyPush = ApplicationLoader.isLegacyPushServiceEnabled();
         if (!lotusBackground && !legacyPush) {
             stopForegroundCompat();
             stopSelf();
@@ -205,7 +196,7 @@ public class NotificationsService extends Service implements NotificationCenter.
         lastShownTitle = null;
         lastShownText = null;
         if (!stoppedByTimeout && Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            if (SharedSettings.backgroundService.get() || isLegacyPushEnabled()) {
+            if (SharedSettings.backgroundService.get() || ApplicationLoader.isLegacyPushServiceEnabled()) {
                 Intent intent = new Intent("org.telegram.start");
                 intent.setPackage(getPackageName());
                 sendBroadcast(intent);

@@ -409,14 +409,26 @@ public class ApplicationLoader extends Application {
         NotificationCenter.sanitize();
     });
 
-    public static void startPushService() {
+    public static boolean isLegacyPushServiceEnabled() {
         SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
-        boolean legacyPush;
         if (preferences.contains("pushService")) {
-            legacyPush = preferences.getBoolean("pushService", true);
-        } else {
-            legacyPush = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false);
+            return preferences.getBoolean("pushService", true);
         }
+        if (!MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false)) {
+            return false;
+        }
+        for (int account : UserConfig.getKnownActiveSlots()) {
+            UserConfig userConfig = UserConfig.getInstance(account);
+            userConfig.loadConfig();
+            if (userConfig.isClientActivated() && !PushListenerController.hasRegisteredFirebasePush(account)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void startPushService() {
+        boolean legacyPush = isLegacyPushServiceEnabled();
         boolean lotusBackground = org.telegram.utils.settings.SharedSettings.backgroundService.get();
         if (lotusBackground || legacyPush) {
             if (NotificationsService.isRunningForMode(lotusBackground)) {

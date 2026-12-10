@@ -57,6 +57,8 @@ LotusGram extends the official client with a dedicated settings hub (`LotusGram 
    ```
 2. Obtain your own `APP_ID` and `APP_HASH` at <https://core.telegram.org/api/obtaining_api_id> and fill out your credentials in [`TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java`](TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java). Do not distribute public builds using third-party API keys.
 3. Place your signing keystore at `TMessagesProj/config/release.keystore` and configure `RELEASE_KEY_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_STORE_PASSWORD` in [`gradle.properties`](gradle.properties). If you change `APP_PACKAGE`, generate matching `google-services.json` files in the [Firebase Console](https://console.firebase.google.com/).
+
+   For Telegram to deliver FCM pushes, configure the matching Firebase sender credentials for the app's Telegram API ID in [Telegram application settings](https://my.telegram.org/). See [Telegram's push API setup](https://core.telegram.org/api/push-updates#configuring-the-application).
 4. Build the APK from Android Studio or via Gradle:
    ```bash
    ./gradlew :TMessagesProj_App:assembleAfatDebug
