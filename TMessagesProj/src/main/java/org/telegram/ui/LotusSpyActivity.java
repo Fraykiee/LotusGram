@@ -36,6 +36,7 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.lotus.LotusSettingsUI;
+import org.telegram.ui.Components.lotus.LotusChatPreview;
 import org.telegram.utils.lotus.SpyController;
 import org.telegram.utils.settings.SharedSettings;
 
@@ -68,7 +69,7 @@ public class LotusSpyActivity extends UniversalFragment {
             0xFF2FA8E0, 0xFF2EB88B, 0xFFF5A623, 0xFF9BA5B4
     };
 
-    private DeletedMessagePreviewView deletedPreviewView;
+    private LotusChatPreview deletedPreviewView;
     private LotusSettingsUI.LotusColorSwatchesView deletedSwatchesView;
 
     @Override
@@ -79,12 +80,12 @@ public class LotusSpyActivity extends UniversalFragment {
     @Override
     public View createView(Context context) {
         setHasOwnBackground(true);
-        deletedPreviewView = new DeletedMessagePreviewView(context);
+        deletedPreviewView = new LotusChatPreview(context, currentAccount, getResourceProvider(), true);
         deletedSwatchesView = new LotusSettingsUI.LotusColorSwatchesView(
                 context, DELETED_SWATCH_COLORS, SharedSettings.deletedMarkColor.get(), color -> {
                     SharedSettings.deletedMarkColor.set(color);
                     if (deletedPreviewView != null) {
-                        deletedPreviewView.invalidate();
+                        deletedPreviewView.refresh();
                     }
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                 });
@@ -185,7 +186,7 @@ public class LotusSpyActivity extends UniversalFragment {
 
         items.add(UItem.asHeader(getString(R.string.LotusDeletedMarkStyle)));
         if (deletedPreviewView != null) {
-            items.add(UItem.asCustom(deletedPreviewView, 128));
+            items.add(UItem.asCustom(deletedPreviewView, -2));
         }
         items.add(LotusSettingsUI.LotusToggleCell.Factory.of(
                 ID_TRANSLUCENT_DELETED, 0, 0,
@@ -208,7 +209,7 @@ public class LotusSpyActivity extends UniversalFragment {
                     if (idx >= 0 && idx < vals.length) {
                         SharedSettings.deletedMarkStyle.set(vals[idx]);
                         if (deletedPreviewView != null) {
-                            deletedPreviewView.invalidate();
+                            deletedPreviewView.refresh();
                         }
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                     }
@@ -266,7 +267,7 @@ public class LotusSpyActivity extends UniversalFragment {
             case ID_TRANSLUCENT_DELETED:
                 SharedSettings.translucentDeleted.toggle();
                 if (deletedPreviewView != null) {
-                    deletedPreviewView.invalidate();
+                    deletedPreviewView.refresh();
                 }
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                 break;
@@ -323,124 +324,4 @@ public class LotusSpyActivity extends UniversalFragment {
         return false;
     }
 
-    private class DeletedMessagePreviewView extends View implements Theme.Colorable {
-        @Override
-        public void updateColors() {
-            invalidate();
-        }
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint avatarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint bubblePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint namePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint bodyPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint timePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint initialPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF bgRect = new RectF();
-        private final RectF bubbleRect = new RectF();
-
-        DeletedMessagePreviewView(Context context) {
-            super(context);
-            namePaint.setTypeface(AndroidUtilities.bold());
-            namePaint.setTextSize(dp(13));
-            bodyPaint.setTextSize(dp(14));
-            timePaint.setTextSize(dp(11));
-            initialPaint.setTypeface(AndroidUtilities.bold());
-            initialPaint.setTextSize(dp(15));
-            initialPaint.setColor(Color.WHITE);
-            initialPaint.setTextAlign(Paint.Align.CENTER);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) {
-                return;
-            }
-            int wall = Theme.getColor(Theme.key_chat_wallpaper, getResourceProvider());
-            if (wall == 0) {
-                wall = Theme.getColor(Theme.key_windowBackgroundGray, getResourceProvider());
-            }
-            int wallDarker = ColorUtils.blendARGB(wall, Color.BLACK, 0.14f);
-            bgPaint.setShader(new LinearGradient(0, 0, w, h, wall, wallDarker, Shader.TileMode.CLAMP));
-            bgRect.set(dp(12), dp(8), w - dp(12), h - dp(8));
-            canvas.drawRoundRect(bgRect, dp(14), dp(14), bgPaint);
-
-            float avatarCx = bgRect.left + dp(28);
-            float avatarCy = bgRect.bottom - dp(26);
-            avatarPaint.setColor(Theme.getColor(Theme.key_avatar_nameInMessageBlue, getResourceProvider()));
-            canvas.drawCircle(avatarCx, avatarCy, dp(16), avatarPaint);
-
-            String senderName = "LotusGram";
-            TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
-            if (self != null && !TextUtils.isEmpty(UserObject.getUserName(self))) {
-                senderName = UserObject.getUserName(self);
-            }
-            String initial = senderName.substring(0, 1).toUpperCase();
-            canvas.drawText(initial, avatarCx, avatarCy + dp(5), initialPaint);
-
-            int markColor = SharedSettings.deletedMarkColor.get();
-            float bubbleAlpha = SharedSettings.translucentDeleted.get() ? 0.58f : 1.0f;
-            int inBubbleColor = Theme.getColor(Theme.key_chat_inBubble, getResourceProvider());
-            bubblePaint.setColor(ColorUtils.setAlphaComponent(inBubbleColor, Math.round(Color.alpha(inBubbleColor) * bubbleAlpha)));
-
-            float bubbleLeft = avatarCx + dp(24);
-            float bubbleRight = bgRect.right - dp(20);
-            float rad = dp(Math.max(4, SharedSettings.getBubbleRadius()));
-            bubbleRect.set(bubbleLeft, bgRect.top + dp(12), bubbleRight, bgRect.bottom - dp(12));
-            canvas.drawRoundRect(bubbleRect, rad, rad, bubblePaint);
-
-            namePaint.setColor(ColorUtils.setAlphaComponent(
-                    Theme.getColor(Theme.key_avatar_nameInMessageBlue, getResourceProvider()),
-                    Math.round(255 * (SharedSettings.translucentDeleted.get() ? 0.78f : 1f))));
-            canvas.drawText(TextUtils.ellipsize(senderName, namePaint, bubbleRect.width() - dp(28), TextUtils.TruncateAt.END).toString(),
-                    bubbleRect.left + dp(12), bubbleRect.top + dp(21), namePaint);
-
-            int textColor = Theme.getColor(Theme.key_chat_messageTextIn, getResourceProvider());
-            bodyPaint.setColor(ColorUtils.setAlphaComponent(textColor, Math.round(255 * (SharedSettings.translucentDeleted.get() ? 0.72f : 1f))));
-            float bodyWidth = Math.max(dp(80), bubbleRect.width() - dp(24));
-            StaticLayout bodyLayout = StaticLayout.Builder.obtain(
-                    getString(R.string.LotusDeletedPreviewSample), 0, getString(R.string.LotusDeletedPreviewSample).length(), bodyPaint, (int) bodyWidth)
-                    .setMaxLines(2)
-                    .setEllipsize(TextUtils.TruncateAt.END)
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .build();
-            canvas.save();
-            canvas.translate(bubbleRect.left + dp(12), bubbleRect.top + dp(27));
-            bodyLayout.draw(canvas);
-            canvas.restore();
-
-            String timeStr = SharedSettings.formatTimeWithSeconds.get() ? "00:48:13" : "00:48";
-            timePaint.setColor(Theme.getColor(Theme.key_chat_inTimeText, getResourceProvider()));
-            float timeW = timePaint.measureText(timeStr);
-            float timeX = bubbleRect.right - dp(12) - timeW;
-            float timeY = bubbleRect.bottom - dp(10);
-            canvas.drawText(timeStr, timeX, timeY, timePaint);
-
-            SharedSettings.DeletedMarkStyle style = SharedSettings.deletedMarkStyle.get();
-            if (style == SharedSettings.DeletedMarkStyle.TEXT) {
-                timePaint.setColor(markColor);
-                String markText = getString(R.string.LotusDeletedTextMark);
-                float mw = timePaint.measureText(markText);
-                canvas.drawText(markText, timeX - mw - dp(5), timeY, timePaint);
-            } else {
-                int resId = R.drawable.ic_lotus_deleted_trash;
-                if (style == SharedSettings.DeletedMarkStyle.GHOST) {
-                    resId = R.drawable.ic_lotus_ghost;
-                } else if (style == SharedSettings.DeletedMarkStyle.LOTUS) {
-                    resId = R.drawable.ic_lotus_bg_notif;
-                }
-                Drawable d = ContextCompat.getDrawable(getContext(), resId);
-                if (d != null) {
-                    d = d.mutate();
-                    d.setColorFilter(new PorterDuffColorFilter(markColor, PorterDuff.Mode.SRC_IN));
-                    int size = dp(13);
-                    int left = (int) (timeX - size - dp(4));
-                    int top = (int) (timeY - size + dp(2));
-                    d.setBounds(left, top, left + size, top + size);
-                    d.draw(canvas);
-                }
-            }
-        }
-    }
 }

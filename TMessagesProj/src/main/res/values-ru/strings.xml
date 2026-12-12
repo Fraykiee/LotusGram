@@ -534,7 +534,10 @@
     <string name="LotusShadowbanRemove">Снять теневой бан</string>
 
     <string name="LotusCustomizationTitle">Кастомизация</string>
-    <string name="LotusDeletedPreviewSample">do they really have to keep changing the UI every update..?</string>
+    <string name="LotusPreviewQuestion">Покажешь, что в новой версии?</string>
+    <string name="LotusPreviewAnswer">Это всё, что разрешили показать.</string>
+    <string name="LotusPeerUnavailable">Профиль недоступен. Telegram не нашёл его по этому ID.</string>
+    <string name="LotusDeletedPreviewSample">Я тут придумал, как всё исправить…</string>
     <string name="LotusTranslucentDeleted">Полупрозрачные удалёнки</string>
     <string name="LotusDeletedMarkStyle">Метка удалёнок</string>
     <string name="LotusDeletedMarkTrash">Корзина</string>

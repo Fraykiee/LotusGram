@@ -17700,7 +17700,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         return true;
     }
 
-    private boolean isLotusDeletedMessage() {
+    protected boolean isLotusDeletedMessage() {
         return currentMessageObject != null && SpyController.getInstance().isMessageDeleted(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId());
     }
 

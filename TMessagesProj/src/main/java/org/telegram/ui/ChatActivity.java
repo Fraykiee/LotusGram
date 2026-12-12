@@ -38873,7 +38873,10 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
         boolean noforwards = isPeerNoForwards() || (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.noforwards);
-        if (url instanceof URLSpanMono) {
+        if (url instanceof org.telegram.ui.Components.lotus.LotusPeerIdSpan) {
+            if (cell != null) cell.resetPressedLink(-1);
+            ((org.telegram.ui.Components.lotus.LotusPeerIdSpan) url).show(this, !noforwards);
+        } else if (url instanceof URLSpanMono) {
             if (!noforwards || getDialogId() == UserObject.VERIFY) {
                 ((URLSpanMono) url).copyToClipboard();
                 UndoView undoView = getUndoView();

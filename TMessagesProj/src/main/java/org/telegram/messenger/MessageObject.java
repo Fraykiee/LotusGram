@@ -8952,7 +8952,7 @@ public class MessageObject {
             removeLinks(messageText);
             return false;
         }
-        return hasUrls;
+        return org.telegram.ui.Components.lotus.LotusPeerIdSpan.apply((Spannable) messageText) || hasUrls;
     }
 
     public static StaticLayout makeStaticLayout(CharSequence text_, TextPaint paint, int width, float lineSpacingMult, float lineSpacingAdd, boolean dontIncludePad) {

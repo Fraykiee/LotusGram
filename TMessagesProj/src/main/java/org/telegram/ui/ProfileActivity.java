@@ -8240,7 +8240,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         } else if (position == idRow) {
             final String idText = LotusProfileUtils.formatPeerId(userId, currentChat);
             if (!TextUtils.isEmpty(idText) && AndroidUtilities.addToClipboard(idText)) {
-                BulletinFactory.of(this).createCopyBulletin(getString(R.string.LotusIdCopied), resourcesProvider).show();
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.copy, getString(R.string.LotusIdCopied)).show();
             }
             return true;
         } else if (position == noteRow) {

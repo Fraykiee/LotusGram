@@ -12357,7 +12357,10 @@
     <string name="LotusShadowbanRemove">Remove local shadowban</string>
 
     <string name="LotusCustomizationTitle">Customization</string>
-    <string name="LotusDeletedPreviewSample">do they really have to keep changing the UI every update..?</string>
+    <string name="LotusPreviewQuestion">Can we get a sneak peek at the update?</string>
+    <string name="LotusPreviewAnswer">That’s all I’m allowed to show.</string>
+    <string name="LotusPeerUnavailable">Profile unavailable. Telegram could not resolve this ID.</string>
+    <string name="LotusDeletedPreviewSample">I just figured out how to fix everything…</string>
     <string name="LotusTranslucentDeleted">Translucent deleted messages</string>
     <string name="LotusDeletedMarkStyle">Deleted message mark</string>
     <string name="LotusDeletedMarkTrash">Trash icon</string>

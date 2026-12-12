@@ -42,6 +42,7 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.lotus.LotusSettingsUI;
+import org.telegram.ui.Components.lotus.LotusChatPreview;
 import org.telegram.utils.settings.SharedSettings;
 
 import java.util.ArrayList;
@@ -105,13 +106,12 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
     private final ArrayList<Theme.ThemeInfo> defaultThemes = new ArrayList<>();
     private final ArrayList<Theme.ThemeInfo> customThemes = new ArrayList<>();
     private ThemesHorizontalListCell themesHorizontalListCell;
-    private DeletedMessagePreviewView deletedPreviewView;
     private LotusSettingsUI.LotusColorSwatchesView deletedSwatchesView;
     private LotusSettingsUI.LotusColorSwatchesView accentSwatchesView;
     private BubbleRadiusSliderView bubbleRadiusSliderView;
     private AvatarCornersSliderView avatarCornersSliderView;
     private StickerSizeSliderView stickerSizeSliderView;
-    private StickerPreviewView stickerPreviewView;
+    private LotusChatPreview stickerPreviewView;
     private StickerShapeSelectorView stickerShapeSelectorView;
 
     @Override
@@ -141,13 +141,9 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
         themesHorizontalListCell.setDrawDivider(false);
         themesHorizontalListCell.setFocusable(false);
 
-        deletedPreviewView = new DeletedMessagePreviewView(context);
         deletedSwatchesView = new LotusSettingsUI.LotusColorSwatchesView(
                 context, DELETED_SWATCH_COLORS, SharedSettings.deletedMarkColor.get(), color -> {
                     SharedSettings.deletedMarkColor.set(color);
-                    if (deletedPreviewView != null) {
-                        deletedPreviewView.invalidate();
-                    }
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                 });
 
@@ -157,7 +153,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                     if (bubbleRadiusSliderView != null) bubbleRadiusSliderView.invalidate();
                     if (stickerSizeSliderView != null) stickerSizeSliderView.invalidate();
-                    if (stickerPreviewView != null) stickerPreviewView.invalidate();
+                    if (stickerPreviewView != null) stickerPreviewView.refresh();
                     if (stickerShapeSelectorView != null) stickerShapeSelectorView.invalidate();
                     if (listView != null && listView.adapter != null) {
                         listView.adapter.notifyDataSetChanged();
@@ -166,11 +162,8 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
 
         bubbleRadiusSliderView = new BubbleRadiusSliderView(context, val -> {
             SharedSettings.setBubbleRadius(val);
-            if (deletedPreviewView != null) {
-                deletedPreviewView.invalidate();
-            }
             if (stickerPreviewView != null) {
-                stickerPreviewView.invalidate();
+                stickerPreviewView.refresh();
             }
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
         });
@@ -180,18 +173,18 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
         });
 
-        stickerPreviewView = new StickerPreviewView(context);
+        stickerPreviewView = new LotusChatPreview(context, currentAccount, getResourceProvider(), false);
         stickerSizeSliderView = new StickerSizeSliderView(context, val -> {
             SharedSettings.stickerSize.set(val);
             if (stickerPreviewView != null) {
-                stickerPreviewView.invalidate();
+                stickerPreviewView.refresh();
             }
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
         });
         stickerShapeSelectorView = new StickerShapeSelectorView(context, shape -> {
             SharedSettings.stickerShape.set(shape);
             if (stickerPreviewView != null) {
-                stickerPreviewView.invalidate();
+                stickerPreviewView.refresh();
             }
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
         });
@@ -259,7 +252,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             items.add(UItem.asCustom(stickerSizeSliderView, 82));
         }
         if (stickerPreviewView != null) {
-            items.add(UItem.asCustom(stickerPreviewView, 278));
+            items.add(UItem.asCustom(stickerPreviewView, -2));
         }
         if (stickerShapeSelectorView != null) {
             items.add(UItem.asHeader(getString(R.string.LotusStickerShape)));
@@ -465,9 +458,6 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                 return;
             case ID_TRANSLUCENT_DELETED:
                 SharedSettings.translucentDeleted.toggle();
-                if (deletedPreviewView != null) {
-                    deletedPreviewView.invalidate();
-                }
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                 break;
             case ID_MODERN_PLAYER:
@@ -478,11 +468,8 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                 break;
             case ID_SHOW_SECONDS:
                 SharedSettings.formatTimeWithSeconds.toggle();
-                if (deletedPreviewView != null) {
-                    deletedPreviewView.invalidate();
-                }
                 if (stickerPreviewView != null) {
-                    stickerPreviewView.invalidate();
+                    stickerPreviewView.refresh();
                 }
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
                 NotificationCenter.getInstance(currentAccount).postNotificationName(
@@ -676,7 +663,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             SharedSettings.avatarCorners.set(avatarCorners[idx]);
             if (bubbleRadiusSliderView != null) bubbleRadiusSliderView.invalidate();
             if (avatarCornersSliderView != null) avatarCornersSliderView.invalidate();
-            if (stickerPreviewView != null) stickerPreviewView.invalidate();
+            if (stickerPreviewView != null) stickerPreviewView.refresh();
             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
             if (getParentLayout() != null) {
                 getParentLayout().rebuildAllFragmentViews(false, false);
@@ -825,13 +812,12 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             themesHorizontalListCell.notifyDataSetChanged(listView.getMeasuredWidth());
             themesHorizontalListCell.invalidate();
         }
-        if (deletedPreviewView != null) deletedPreviewView.invalidate();
         if (deletedSwatchesView != null) deletedSwatchesView.invalidate();
         if (accentSwatchesView != null) accentSwatchesView.invalidate();
         if (bubbleRadiusSliderView != null) bubbleRadiusSliderView.invalidate();
         if (avatarCornersSliderView != null) avatarCornersSliderView.invalidate();
         if (stickerSizeSliderView != null) stickerSizeSliderView.invalidate();
-        if (stickerPreviewView != null) stickerPreviewView.invalidate();
+        if (stickerPreviewView != null) stickerPreviewView.refresh();
         if (stickerShapeSelectorView != null) stickerShapeSelectorView.invalidate();
         if (listView != null) {
             listView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray, getResourceProvider()));
@@ -862,127 +848,6 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
         if (id == NotificationCenter.themeListUpdated || id == NotificationCenter.didSetNewTheme) {
             refreshThemeLists();
             refreshAllThemeViews();
-        }
-    }
-
-    private class DeletedMessagePreviewView extends View implements Theme.Colorable {
-        @Override
-        public void updateColors() {
-            invalidate();
-        }
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint avatarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint bubblePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint namePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint bodyPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint timePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint initialPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF bgRect = new RectF();
-        private final RectF bubbleRect = new RectF();
-
-        DeletedMessagePreviewView(Context context) {
-            super(context);
-            namePaint.setTypeface(AndroidUtilities.bold());
-            namePaint.setTextSize(dp(13));
-            bodyPaint.setTextSize(dp(14));
-            timePaint.setTextSize(dp(11));
-            initialPaint.setTypeface(AndroidUtilities.bold());
-            initialPaint.setTextSize(dp(15));
-            initialPaint.setColor(Color.WHITE);
-            initialPaint.setTextAlign(Paint.Align.CENTER);
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) {
-                return;
-            }
-            int wall = Theme.getColor(Theme.key_chat_wallpaper, getResourceProvider());
-            if (wall == 0) {
-                wall = Theme.getColor(Theme.key_windowBackgroundGray, getResourceProvider());
-            }
-            int wallDarker = ColorUtils.blendARGB(wall, Color.BLACK, 0.14f);
-            bgPaint.setShader(new LinearGradient(0, 0, w, h, wall, wallDarker, Shader.TileMode.CLAMP));
-            bgRect.set(dp(12), dp(8), w - dp(12), h - dp(8));
-            canvas.drawRoundRect(bgRect, dp(14), dp(14), bgPaint);
-
-            float avatarCx = bgRect.left + dp(28);
-            float avatarCy = bgRect.bottom - dp(26);
-            avatarPaint.setColor(Theme.getColor(Theme.key_avatar_nameInMessageBlue, getResourceProvider()));
-            canvas.drawCircle(avatarCx, avatarCy, dp(16), avatarPaint);
-
-            String senderName = "LotusGram";
-            TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
-            if (self != null && !TextUtils.isEmpty(UserObject.getUserName(self))) {
-                senderName = UserObject.getUserName(self);
-            }
-            String initial = senderName.substring(0, 1).toUpperCase();
-            canvas.drawText(initial, avatarCx, avatarCy + dp(5), initialPaint);
-
-            int markColor = SharedSettings.deletedMarkColor.get();
-            float bubbleAlpha = SharedSettings.translucentDeleted.get() ? 0.58f : 1.0f;
-            int inBubbleColor = Theme.getColor(Theme.key_chat_inBubble, getResourceProvider());
-            bubblePaint.setColor(ColorUtils.setAlphaComponent(inBubbleColor, Math.round(Color.alpha(inBubbleColor) * bubbleAlpha)));
-
-            float bubbleLeft = avatarCx + dp(24);
-            float bubbleRight = bgRect.right - dp(20);
-            float rad = dp(Math.max(4, SharedSettings.getBubbleRadius()));
-            bubbleRect.set(bubbleLeft, bgRect.top + dp(12), bubbleRight, bgRect.bottom - dp(12));
-            canvas.drawRoundRect(bubbleRect, rad, rad, bubblePaint);
-
-            namePaint.setColor(ColorUtils.setAlphaComponent(
-                    Theme.getColor(Theme.key_avatar_nameInMessageBlue, getResourceProvider()),
-                    Math.round(255 * (SharedSettings.translucentDeleted.get() ? 0.78f : 1f))));
-            canvas.drawText(TextUtils.ellipsize(senderName, namePaint, bubbleRect.width() - dp(28), TextUtils.TruncateAt.END).toString(),
-                    bubbleRect.left + dp(12), bubbleRect.top + dp(21), namePaint);
-
-            int textColor = Theme.getColor(Theme.key_chat_messageTextIn, getResourceProvider());
-            bodyPaint.setColor(ColorUtils.setAlphaComponent(textColor, Math.round(255 * (SharedSettings.translucentDeleted.get() ? 0.72f : 1f))));
-            float bodyWidth = Math.max(dp(80), bubbleRect.width() - dp(24));
-            StaticLayout bodyLayout = StaticLayout.Builder.obtain(
-                    getString(R.string.LotusDeletedPreviewSample), 0, getString(R.string.LotusDeletedPreviewSample).length(), bodyPaint, (int) bodyWidth)
-                    .setMaxLines(2)
-                    .setEllipsize(TextUtils.TruncateAt.END)
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .build();
-            canvas.save();
-            canvas.translate(bubbleRect.left + dp(12), bubbleRect.top + dp(27));
-            bodyLayout.draw(canvas);
-            canvas.restore();
-
-            String timeStr = SharedSettings.formatTimeWithSeconds.get() ? "00:48:13" : "00:48";
-            timePaint.setColor(Theme.getColor(Theme.key_chat_inTimeText, getResourceProvider()));
-            float timeW = timePaint.measureText(timeStr);
-            float timeX = bubbleRect.right - dp(12) - timeW;
-            float timeY = bubbleRect.bottom - dp(10);
-            canvas.drawText(timeStr, timeX, timeY, timePaint);
-
-            SharedSettings.DeletedMarkStyle style = SharedSettings.deletedMarkStyle.get();
-            if (style == SharedSettings.DeletedMarkStyle.TEXT) {
-                timePaint.setColor(markColor);
-                String markText = getString(R.string.LotusDeletedTextMark);
-                float mw = timePaint.measureText(markText);
-                canvas.drawText(markText, timeX - mw - dp(5), timeY, timePaint);
-            } else {
-                int resId = R.drawable.ic_lotus_deleted_trash;
-                if (style == SharedSettings.DeletedMarkStyle.GHOST) {
-                    resId = R.drawable.ic_lotus_ghost;
-                } else if (style == SharedSettings.DeletedMarkStyle.LOTUS) {
-                    resId = R.drawable.ic_lotus_bg_notif;
-                }
-                Drawable d = ContextCompat.getDrawable(getContext(), resId);
-                if (d != null) {
-                    d = d.mutate();
-                    d.setColorFilter(new PorterDuffColorFilter(markColor, PorterDuff.Mode.SRC_IN));
-                    int size = dp(13);
-                    int left = (int) (timeX - size - dp(4));
-                    int top = (int) (timeY - size + dp(2));
-                    d.setBounds(left, top, left + size, top + size);
-                    d.draw(canvas);
-                }
-            }
         }
     }
 
@@ -1090,11 +955,8 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                 currentValue = nextVal;
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 SharedSettings.setBubbleRadius(currentValue);
-                if (deletedPreviewView != null) {
-                    deletedPreviewView.invalidate();
-                }
                 if (stickerPreviewView != null) {
-                    stickerPreviewView.invalidate();
+                    stickerPreviewView.refresh();
                 }
                 invalidate();
             }
@@ -1267,7 +1129,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 SharedSettings.stickerSize.set(currentValue);
                 if (stickerPreviewView != null) {
-                    stickerPreviewView.invalidate();
+                    stickerPreviewView.refresh();
                 }
                 invalidate();
             }
@@ -1332,238 +1194,6 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                 touchRejected = false;
             }
             return super.onTouchEvent(event);
-        }
-    }
-
-    private class StickerPreviewView extends View implements Theme.Colorable {
-        @Override
-        public void updateColors() {
-            invalidate();
-        }
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint bubblePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint replyBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint timeBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final TextPaint namePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint subPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint timePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF bgRect = new RectF();
-        private final RectF rect = new RectF();
-        private final Rect srcRect = new Rect();
-        private final Path clipPath = new Path();
-        private final float[] radii = new float[8];
-        private Bitmap stickerBitmap;
-
-        StickerPreviewView(Context context) {
-            super(context);
-            namePaint.setTextSize(dp(13f));
-            namePaint.setTypeface(AndroidUtilities.bold());
-            textPaint.setTextSize(dp(14f));
-            subPaint.setTextSize(dp(12.5f));
-            timePaint.setTextSize(dp(10.5f));
-            try {
-                stickerBitmap = BitmapFactory.decodeResource(context.getResources(), R.drawable.lotus_sticker_preview);
-            } catch (Throwable ignore) {
-            }
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int w = MeasureSpec.getSize(widthMeasureSpec);
-            int h = MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(heightMeasureSpec) : dp(278);
-            setMeasuredDimension(w, h);
-        }
-
-        private void fillShapeRadii(SharedSettings.StickerShape shape, boolean out) {
-            if (shape == SharedSettings.StickerShape.ROUNDED) {
-                float r = dp(14);
-                for (int i = 0; i < 8; i++) radii[i] = r;
-            } else if (shape == SharedSettings.StickerShape.MESSAGE) {
-                float br = dp(Math.max(10, SharedSettings.getBubbleRadius()));
-                float tail = dp(Math.min(6, Math.max(3, SharedSettings.getBubbleRadius() / 3)));
-                radii[0] = radii[1] = br;
-                radii[2] = radii[3] = br;
-                radii[4] = radii[5] = out ? tail : br;
-                radii[6] = radii[7] = out ? br : tail;
-            } else {
-                for (int i = 0; i < 8; i++) radii[i] = 0f;
-            }
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-
-            boolean dark = Theme.isCurrentThemeDark();
-            boolean showSeconds = SharedSettings.formatTimeWithSeconds.get();
-            int accent = LotusSettingsUI.resolveAccent(getResourceProvider());
-            int inBubble = Theme.getColor(Theme.key_chat_inBubble, getResourceProvider());
-            int textColor = Theme.getColor(Theme.key_chat_messageTextIn, getResourceProvider());
-            int subColor = Theme.getColor(Theme.key_chat_inTimeText, getResourceProvider());
-
-            bgRect.set(dp(14), dp(4), w - dp(14), h - dp(6));
-            bgPaint.setShader(new LinearGradient(
-                    bgRect.left, bgRect.top, bgRect.right, bgRect.bottom,
-                    dark ? 0xFF10131A : 0xFFE9F0FA,
-                    dark ? 0xFF171322 : 0xFFF4ECFA,
-                    Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(bgRect, dp(16), dp(16), bgPaint);
-
-            // Compute bottom-left incoming reply bubble geometry first so sticker never overlaps it
-            String replyAuthor = "Fraykiee";
-            String replyLabel = "Стикер";
-            String replyBody = "ЭТО ЧТО ЗА ОСЁЛ АХХАХАХАХА";
-            String replyTime = showSeconds ? "20:29:05" : "20:29";
-            float bodyW = textPaint.measureText(replyBody);
-            float rTimeW = timePaint.measureText(replyTime);
-            float maxBubbleW = bgRect.width() - dp(24);
-            boolean singleLineReply = (bodyW + rTimeW + dp(32)) <= maxBubbleW;
-            float bubbleW = singleLineReply
-                    ? Math.max(dp(190), bodyW + rTimeW + dp(32))
-                    : maxBubbleW;
-            StaticLayout replyBodyLayout = null;
-            float bubbleH;
-            if (singleLineReply) {
-                bubbleH = dp(74);
-            } else {
-                int layoutW = Math.max(dp(100), (int) (bubbleW - dp(22)));
-                textPaint.setColor(textColor);
-                replyBodyLayout = StaticLayout.Builder.obtain(replyBody, 0, replyBody.length(), textPaint, layoutW)
-                        .setMaxLines(2)
-                        .setEllipsize(TextUtils.TruncateAt.END)
-                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .build();
-                bubbleH = dp(52) + replyBodyLayout.getHeight() + dp(18);
-            }
-            float bubbleBottom = bgRect.bottom - dp(10);
-            float bubbleTop = bubbleBottom - bubbleH;
-
-            // 1. Outgoing sticker on right (dynamically scaled + bounded inside card above reply bubble)
-            float availStickerH = Math.max(dp(64), bubbleTop - (bgRect.top + dp(12)) - dp(12));
-            float maxSticker = Math.min(dp(134), Math.min((bgRect.width() - dp(28)) * 0.46f, availStickerH));
-            float minSticker = Math.min(dp(56), maxSticker);
-            float sizeFraction = Math.max(0f, Math.min(1f, (SharedSettings.stickerSize.get() - 4f) / 16f));
-            float stickerSize = minSticker + sizeFraction * Math.max(0f, maxSticker - minSticker);
-            float stickerRight = bgRect.right - dp(14);
-            float stickerLeft = stickerRight - stickerSize;
-            float stickerTop = bgRect.top + dp(12);
-            float stickerBottom = stickerTop + stickerSize;
-
-            SharedSettings.StickerShape shape = SharedSettings.stickerShape.get();
-            fillShapeRadii(shape, true);
-            rect.set(stickerLeft, stickerTop, stickerRight, stickerBottom);
-
-            if (stickerBitmap != null && !stickerBitmap.isRecycled()) {
-                canvas.save();
-                clipPath.reset();
-                clipPath.addRoundRect(rect, radii, Path.Direction.CW);
-                canvas.clipPath(clipPath);
-                int bw = stickerBitmap.getWidth();
-                int bh = stickerBitmap.getHeight();
-                int side = Math.min(bw, bh);
-                int sx = (bw - side) / 2;
-                int sy = (bh - side) / 2;
-                srcRect.set(sx, sy, sx + side, sy + side);
-                canvas.drawBitmap(stickerBitmap, srcRect, rect, bmpPaint);
-                canvas.restore();
-            } else {
-                bubblePaint.setColor(ColorUtils.setAlphaComponent(accent, 90));
-                canvas.drawRoundRect(rect, dp(12), dp(12), bubblePaint);
-            }
-
-            // Sticker timestamp pill
-            String stTime = showSeconds ? "20:28:14 ✓✓" : "20:28 ✓✓";
-            float stTimeW = timePaint.measureText(stTime);
-            float pillW = Math.min(stickerSize - dp(8), stTimeW + dp(10));
-            float pillH = dp(17);
-            RectF timePill = new RectF(stickerRight - pillW - dp(5), stickerBottom - pillH - dp(5), stickerRight - dp(5), stickerBottom - dp(5));
-            timeBgPaint.setColor(0x99000000);
-            canvas.drawRoundRect(timePill, pillH / 2f, pillH / 2f, timeBgPaint);
-            timePaint.setColor(0xFFFFFFFF);
-            Paint.FontMetrics tfm = timePaint.getFontMetrics();
-            canvas.drawText(TextUtils.ellipsize(stTime, timePaint, pillW - dp(6), TextUtils.TruncateAt.END).toString(),
-                    timePill.left + dp(5), timePill.centerY() - (tfm.ascent + tfm.descent) / 2f, timePaint);
-
-            // 2. Top-left reply snippet card (awo) with clean multi-line wrapping
-            String topName = "awo";
-            String topMsg = "когда новая бетка лотуса?";
-            float topCardMaxW = Math.max(dp(96), stickerLeft - bgRect.left - dp(24));
-            float topTextMaxW = Math.max(dp(64), topCardMaxW - dp(18));
-            subPaint.setColor(textColor);
-            StaticLayout topMsgLayout = StaticLayout.Builder.obtain(topMsg, 0, topMsg.length(), subPaint, (int) topTextMaxW)
-                    .setMaxLines(2)
-                    .setEllipsize(TextUtils.TruncateAt.END)
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .build();
-            float maxLineW = namePaint.measureText(topName);
-            for (int i = 0; i < topMsgLayout.getLineCount(); i++) {
-                maxLineW = Math.max(maxLineW, topMsgLayout.getLineWidth(i));
-            }
-            float topCardW = Math.min(topCardMaxW, maxLineW + dp(20));
-            float topCardH = dp(24) + topMsgLayout.getHeight() + dp(10);
-            RectF topCard = new RectF(bgRect.left + dp(12), bgRect.top + dp(14), bgRect.left + dp(12) + topCardW, bgRect.top + dp(14) + topCardH);
-            replyBgPaint.setColor(ColorUtils.setAlphaComponent(inBubble, dark ? 225 : 240));
-            canvas.drawRoundRect(topCard, dp(8), dp(8), replyBgPaint);
-            barPaint.setColor(dark ? 0xFFFFFFFF : accent);
-            canvas.drawRoundRect(new RectF(topCard.left, topCard.top, topCard.left + dp(3), topCard.bottom), dp(2), dp(2), barPaint);
-            namePaint.setColor(dark ? 0xFFFFFFFF : accent);
-            canvas.drawText(TextUtils.ellipsize(topName, namePaint, topCard.width() - dp(14), TextUtils.TruncateAt.END).toString(),
-                    topCard.left + dp(9), topCard.top + dp(18), namePaint);
-            canvas.save();
-            canvas.translate(topCard.left + dp(9), topCard.top + dp(23));
-            topMsgLayout.draw(canvas);
-            canvas.restore();
-
-            // 3. Bottom-left incoming reply bubble (Fraykiee replying to the sticker)
-            RectF bRect = new RectF(bgRect.left + dp(12), bubbleTop, bgRect.left + dp(12) + bubbleW, bubbleBottom);
-            bubblePaint.setColor(inBubble);
-            float bRad = dp(Math.max(8, SharedSettings.getBubbleRadius()));
-            canvas.drawRoundRect(bRect, bRad, bRad, bubblePaint);
-
-            // Inner quote card inside Fraykiee's bubble
-            RectF qRect = new RectF(bRect.left + dp(10), bRect.top + dp(8), bRect.right - dp(10), bRect.top + dp(44));
-            replyBgPaint.setColor(ColorUtils.setAlphaComponent(accent, dark ? 34 : 26));
-            canvas.drawRoundRect(qRect, dp(6), dp(6), replyBgPaint);
-            barPaint.setColor(accent);
-            canvas.drawRoundRect(new RectF(qRect.left, qRect.top, qRect.left + dp(3), qRect.bottom), dp(2), dp(2), barPaint);
-
-            // Mini sticker thumb inside reply quote
-            RectF thumbRect = new RectF(qRect.left + dp(7), qRect.top + dp(4), qRect.left + dp(35), qRect.bottom - dp(4));
-            if (stickerBitmap != null && !stickerBitmap.isRecycled()) {
-                canvas.save();
-                clipPath.reset();
-                clipPath.addRoundRect(thumbRect, dp(5), dp(5), Path.Direction.CW);
-                canvas.clipPath(clipPath);
-                int bw = stickerBitmap.getWidth();
-                int bh = stickerBitmap.getHeight();
-                int side = Math.min(bw, bh);
-                srcRect.set((bw - side) / 2, (bh - side) / 2, (bw + side) / 2, (bh + side) / 2);
-                canvas.drawBitmap(stickerBitmap, srcRect, thumbRect, bmpPaint);
-                canvas.restore();
-            }
-
-            namePaint.setColor(accent);
-            canvas.drawText(replyAuthor, thumbRect.right + dp(7), qRect.top + dp(16), namePaint);
-            subPaint.setColor(subColor);
-            canvas.drawText(replyLabel, thumbRect.right + dp(7), qRect.top + dp(31), subPaint);
-
-            // Reply body text + timestamp
-            textPaint.setColor(textColor);
-            if (singleLineReply) {
-                canvas.drawText(replyBody, bRect.left + dp(11), bRect.bottom - dp(11), textPaint);
-            } else if (replyBodyLayout != null) {
-                canvas.save();
-                canvas.translate(bRect.left + dp(11), qRect.bottom + dp(6));
-                replyBodyLayout.draw(canvas);
-                canvas.restore();
-            }
-            timePaint.setColor(subColor);
-            canvas.drawText(replyTime, bRect.right - dp(10) - rTimeW, bRect.bottom - dp(9), timePaint);
         }
     }
 
@@ -1803,6 +1433,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                 currentValue = nextVal;
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 SharedSettings.avatarCorners.set(currentValue);
+                if (stickerPreviewView != null) stickerPreviewView.refresh();
                 invalidate();
             }
             if (notifyNow && onChanged != null) {
