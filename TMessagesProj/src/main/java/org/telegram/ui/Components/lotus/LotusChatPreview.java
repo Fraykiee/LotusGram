@@ -50,7 +50,7 @@ public final class LotusChatPreview extends LinearLayout implements Theme.Colora
                 outline.setRoundRect(dp(4), dp(3), getWidth() - dp(4), getHeight() - dp(3), dp(18));
             }
         });
-        for (int n = 0; n < (deleted ? 1 : 3); n++) {
+        for (int n = 0; n < (deleted ? 1 : 2); n++) {
             addView(new SampleCell(context, account, colors), LayoutHelper.createLinear(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
@@ -83,9 +83,10 @@ public final class LotusChatPreview extends LinearLayout implements Theme.Colora
             dirty = false;
             TLRPC.User user = UserConfig.getInstance(account).getCurrentUser();
             int date = (int) (System.currentTimeMillis() / 1000) - 120;
-            for (int n = 0; n < getChildCount(); n++) {
-                SampleCell cell = (SampleCell) getChildAt(n);
-                boolean incoming = n == 0;
+            // The question appears only inside the sticker's reply header.
+            MessageObject previous = null;
+            for (int n = 0; n < (deleted ? 1 : 3); n++) {
+                boolean incoming = n != 1;
                 TLRPC.TL_message msg = new TLRPC.TL_message();
                 msg.id = n + 1;
                 msg.date = date + n * 60;
@@ -97,9 +98,15 @@ public final class LotusChatPreview extends LinearLayout implements Theme.Colora
                 msg.out = !incoming;
                 msg.unread = false;
                 msg.flags = incoming ? 257 : 259;
+                if (previous != null) {
+                    msg.flags |= 8;
+                    msg.reply_to = new TLRPC.TL_messageReplyHeader();
+                    msg.reply_to.flags |= 16;
+                    msg.reply_to.reply_to_msg_id = previous.getId();
+                }
                 msg.media = new TLRPC.TL_messageMediaEmpty();
                 msg.message = getString(deleted ? R.string.LotusDeletedPreviewSample :
-                        incoming ? R.string.LotusPreviewQuestion : R.string.LotusPreviewAnswer);
+                        n == 0 ? R.string.LotusPreviewQuestion : R.string.LotusPreviewAnswer);
                 if (n == 1) {
                     msg.message = "";
                     msg.flags |= 512;
@@ -117,12 +124,21 @@ public final class LotusChatPreview extends LinearLayout implements Theme.Colora
                 }
                 MessageObject sample = new MessageObject(account, msg, true, false);
                 sample.eventId = 1;
-                sample.forceAvatar = incoming;
+                sample.forceAvatar = deleted;
                 sample.forceUpdate = true;
-                if (incoming && user != null) sample.customName = UserObject.getUserName(user);
+                if (deleted) {
+                    if (user != null) sample.customName = UserObject.getUserName(user);
+                } else {
+                    sample.replyMessageObject = previous;
+                    sample.customReplyName = previous == null ? null : previous.customName;
+                    sample.customName = incoming ? "awo" : "Fraykiee";
+                    previous = sample;
+                    if (n == 0) continue;
+                }
+                SampleCell cell = (SampleCell) getChildAt(deleted ? 0 : n - 1);
                 sample.resetLayout();
                 cell.setMessageObject(sample, null, false, false, false);
-                if (incoming && user != null && cell.getAvatarImage() != null) {
+                if (deleted && user != null && cell.getAvatarImage() != null) {
                     AvatarDrawable avatar = new AvatarDrawable();
                     avatar.setInfo(account, user);
                     cell.getAvatarImage().setForUserOrChat(user, avatar);
@@ -135,7 +151,7 @@ public final class LotusChatPreview extends LinearLayout implements Theme.Colora
     private final class SampleCell extends ChatMessageCell {
         SampleCell(Context context, int account, Theme.ResourcesProvider provider) {
             super(context, account, false, null, provider);
-            isChat = true;
+            isChat = LotusChatPreview.this.deleted;
             setFullyDraw(true);
             setDelegate(new ChatMessageCellDelegate() {
                 @Override public boolean canPerformActions() { return false; }
@@ -152,6 +168,11 @@ public final class LotusChatPreview extends LinearLayout implements Theme.Colora
             }
         }
 
+        @Override protected Bitmap getLocalReplyThumbnail(MessageObject message) {
+            return message.replyMessageObject != null && message.replyMessageObject.isSticker()
+                    ? LotusChatPreview.this.sticker : null;
+        }
+
         @Override public int getParentWidth() {
             return boundWidth > 0 ? boundWidth : super.getParentWidth();
         }
@@ -162,7 +183,7 @@ public final class LotusChatPreview extends LinearLayout implements Theme.Colora
 
         @Override protected void dispatchDraw(Canvas canvas) {
             ImageReceiver avatar = getAvatarImage();
-            if (avatar != null && getMessageObject() != null && !getMessageObject().isOutOwner()) {
+            if (deleted && avatar != null && getMessageObject() != null && !getMessageObject().isOutOwner()) {
                 int side = dp(36);
                 avatar.setImageCoords(dp(8), getHeight() - side - dp(4), side, side);
                 avatar.setRoundRadius(Math.round(side * Math.min(28, SharedSettings.avatarCorners.get()) / 56f));

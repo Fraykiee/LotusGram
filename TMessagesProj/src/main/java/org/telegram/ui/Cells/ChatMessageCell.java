@@ -16697,7 +16697,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                             thumbPhotoSize = null;
                         }
                     }
-                    if (messageObject.messageOwner != null && messageObject.messageOwner.reply_to != null && messageObject.messageOwner.reply_to.reply_media != null) {
+                    Bitmap localReply = getLocalReplyThumbnail(messageObject);
+                    if (localReply != null) {
+                        replyImageReceiver.setRoundRadius(dp(4));
+                        replyImageReceiver.setImageBitmap(localReply);
+                        needReplyImage = true;
+                        maxWidth -= dp(isReplyQuote ? 3 : 7) + Theme.chat_replyNamePaint.getTextSize() + Theme.chat_replyTextPaint.getTextSize();
+                    } else if (messageObject.messageOwner != null && messageObject.messageOwner.reply_to != null && messageObject.messageOwner.reply_to.reply_media != null) {
                         if (messageObject.messageOwner.reply_to.reply_media.document != null) {
                             photoObject = messageObject.messageOwner.reply_to.reply_media.document;
                             photoSize = FileLoader.getClosestPhotoSizeWithSize(messageObject.messageOwner.reply_to.reply_media.document.thumbs, 320);
@@ -17698,6 +17704,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         requestLayout();
         invalidate();
         return true;
+    }
+
+    protected Bitmap getLocalReplyThumbnail(MessageObject message) {
+        return null;
     }
 
     protected boolean isLotusDeletedMessage() {
