@@ -300,6 +300,8 @@
     <string name="LotusMusicRpcExternalAccess">Доступ к внешним плеерам</string>
     <string name="LotusMusicRpcExternalGranted">Подключено (Spotify, Яндекс Музыка, VK, YT Music...)</string>
     <string name="LotusMusicRpcExternalPrompt">Разрешить доступ к медиа для Spotify, Яндекс Музыки и др.</string>
+    <string name="LotusMusicRpcNow">Сейчас играет</string>
+    <string name="LotusMusicRpcOwnListening">Вы слушаете в %1$s</string>
     <string name="LotusMusicRpcListeningIn">Слушает в %1$s</string>
     <string name="LotusMusicRpcCopyTrack">Скопировать</string>
     <string name="LotusMusicRpcFindTrack">Найти трек</string>

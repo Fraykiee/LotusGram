@@ -12282,9 +12282,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         if (musicView != null) {
             boolean showRpc = lotusRpcTrack != null && lotusRpcTrack.isActive();
             if (showRpc) {
-                CharSequence rpcAuthor = !TextUtils.isEmpty(lotusRpcTrack.artist)
-                        ? lotusRpcTrack.artist : lotusRpcTrack.getSourceDisplayName();
-                musicView.setText(rpcAuthor, " — " + lotusRpcTrack.title);
+                musicView.setText(getString(R.string.LotusMusicRpcNow), " · " + lotusRpcTrack.getDisplayLabel());
                 musicView.setVisibility(View.VISIBLE);
             } else {
                 if (userInfo != null) {

@@ -12124,6 +12124,8 @@
     <string name="LotusMusicRpcExternalAccess">External players access</string>
     <string name="LotusMusicRpcExternalGranted">Connected (Spotify, Yandex Music, VK, YT Music...)</string>
     <string name="LotusMusicRpcExternalPrompt">Grant notification access to detect external music apps</string>
+    <string name="LotusMusicRpcNow">Now playing</string>
+    <string name="LotusMusicRpcOwnListening">You’re listening in %1$s</string>
     <string name="LotusMusicRpcListeningIn">Listening in %1$s</string>
     <string name="LotusMusicRpcCopyTrack">Copy track</string>
     <string name="LotusMusicRpcFindTrack">Find track</string>

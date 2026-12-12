@@ -145,6 +145,8 @@ public class LotusModernPlayerView extends FrameLayout {
     private int topInset;
     private int bottomInset;
     private Bitmap lastSampledBitmap;
+    private LinearGradient staticGradient;
+    private int staticGradientHeight, staticGradientColor;
     private boolean playingState = true;
     private float artworkBaseScale = 1.0f;
     private float animatedPlayCoverScale = 1.0f;
@@ -159,7 +161,7 @@ public class LotusModernPlayerView extends FrameLayout {
     private String activeTrackKey = "";
     private boolean lyricsLoading = false;
     private LotusLyricsHelper.LyricsResult loadedLyricsResult;
-    private final List<LyricLineView> lyricLineViews = new ArrayList<>();
+    private final List<LotusLyricLineView> lyricLineViews = new ArrayList<>();
     private int activeLyricIndex = -1;
     private long lastUserLyricsScrollMs = 0L;
     private int currentDurationSec = 0;
@@ -361,9 +363,10 @@ public class LotusModernPlayerView extends FrameLayout {
         inlineLyricsWrapper.setAlpha(0f);
         GradientDrawable lyricsScrim = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x42000000, 0x26000000, 0x42000000}
+                new int[]{0x64000000, 0x30000000, 0x64000000}
         );
         lyricsScrim.setCornerRadius(dp(20));
+        lyricsScrim.setStroke(1, 0x24FFFFFF);
         inlineLyricsWrapper.setBackground(lyricsScrim);
         artworkWrapper.addView(inlineLyricsWrapper, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
@@ -704,6 +707,7 @@ public class LotusModernPlayerView extends FrameLayout {
                     .start();
         } else if (miniCoverFrame.getVisibility() == VISIBLE) {
             miniCoverFrame.animate().cancel();
+            miniCoverFrame.setRotation(0f);
             miniCoverFrame.setScaleX(0.76f);
             miniCoverFrame.setScaleY(0.76f);
             miniCoverFrame.setAlpha(0.3f);
@@ -780,15 +784,17 @@ public class LotusModernPlayerView extends FrameLayout {
                         .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT).start();
                 miniCoverFrame.animate().cancel();
                 miniCoverFrame.setAlpha(0f);
+                miniCoverFrame.setRotation(-12f);
                 miniCoverFrame.setScaleX(0.68f);
                 miniCoverFrame.setScaleY(0.68f);
-                miniCoverFrame.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300)
+                miniCoverFrame.animate().rotation(0f).alpha(1f).scaleX(1f).scaleY(1f).setDuration(420)
                         .setInterpolator(new OvershootInterpolator(1.25f)).start();
             } else {
                 artworkFrame.setVisibility(GONE);
                 artworkFrame.setAlpha(0f);
                 inlineLyricsWrapper.setAlpha(1f);
                 inlineLyricsWrapper.setTranslationY(0f);
+                miniCoverFrame.setRotation(0f);
                 miniCoverFrame.setAlpha(1f);
                 miniCoverFrame.setScaleX(1f);
                 miniCoverFrame.setScaleY(1f);
@@ -812,10 +818,12 @@ public class LotusModernPlayerView extends FrameLayout {
                 coverTransitionRunning = true;
                 artworkFrame.animate().cancel();
                 artworkFrame.setAlpha(0f);
+                artworkFrame.setTranslationX(0f);
+                artworkFrame.setRotation(-4f);
                 artworkFrame.setTranslationY(dp(14));
                 artworkFrame.setScaleX(animatedPlayCoverScale * 0.85f);
                 artworkFrame.setScaleY(animatedPlayCoverScale * 0.85f);
-                artworkFrame.animate().alpha(1f).translationY(0f).scaleX(animatedPlayCoverScale).scaleY(animatedPlayCoverScale).setDuration(310)
+                artworkFrame.animate().rotation(0f).alpha(1f).translationY(0f).scaleX(animatedPlayCoverScale).scaleY(animatedPlayCoverScale).setDuration(410)
                         .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
                         .withEndAction(() -> coverTransitionRunning = false)
                         .start();
@@ -883,8 +891,9 @@ public class LotusModernPlayerView extends FrameLayout {
         if (res.syncedLines != null && !res.syncedLines.isEmpty()) {
             for (int i = 0; i < res.syncedLines.size(); i++) {
                 final LotusLyricsHelper.LyricLine line = res.syncedLines.get(i);
-                LyricLineView tv = new LyricLineView(ctx);
+                LotusLyricLineView tv = new LotusLyricLineView(ctx);
                 tv.setText(line.text);
+                tv.setAccent(accentButtonColor);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22f);
                 tv.setTypeface(AndroidUtilities.bold());
                 tv.setLineSpacing(dp(2), 1.14f);
@@ -900,15 +909,6 @@ public class LotusModernPlayerView extends FrameLayout {
                         delegate.onSeekDrag(true, p);
                     }
                 });
-                if (i < 12) {
-                    tv.setAlpha(0f);
-                    tv.setTranslationY(dp(12));
-                    tv.animate().alpha(1f).translationY(0f)
-                            .setStartDelay(i * 22L)
-                            .setDuration(280L)
-                            .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                            .start();
-                }
                 lyricsLinesLayout.addView(tv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                 lyricLineViews.add(tv);
             }
@@ -945,7 +945,11 @@ public class LotusModernPlayerView extends FrameLayout {
             lyricsLinesLayout.addView(srcView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
 
-        lyricsScrollView.post(() -> syncActiveLyricLine((int) (seekBarView.getProgress() * Math.max(1, currentDurationSec) * 1000f), true));
+        lyricsScrollView.post(() -> {
+            if (!lyricsMode) return;
+            syncActiveLyricLine((int) (seekBarView.getProgress() * Math.max(1, currentDurationSec) * 1000f), true);
+            LotusLyricLineView.reveal(lyricLineViews, lyricsScrollView);
+        });
     }
 
     private void syncActiveLyricLine(int positionMs, boolean forceScroll) {
@@ -967,7 +971,7 @@ public class LotusModernPlayerView extends FrameLayout {
         activeLyricIndex = targetIdx;
         final boolean animateLines = !forceScroll && isAttachedToWindow();
         for (int i = 0; i < lyricLineViews.size(); i++) {
-            LyricLineView tv = lyricLineViews.get(i);
+            LotusLyricLineView tv = lyricLineViews.get(i);
             boolean active = (i == activeLyricIndex);
             boolean past = (activeLyricIndex >= 0 && i < activeLyricIndex);
             tv.setState(active, past, animateLines);
@@ -977,7 +981,8 @@ public class LotusModernPlayerView extends FrameLayout {
             final View activeView = lyricLineViews.get(activeLyricIndex);
             int viewH = lyricsScrollView.getHeight();
             if (viewH > 0) {
-                int targetY = Math.max(0, activeView.getTop() - (int) (viewH * 0.34f));
+                int targetY = Math.max(0, Math.min(lyricsLinesLayout.getHeight() - viewH,
+                        activeView.getTop() - (int) (viewH * 0.34f)));
                 if (lyricsScrollAnimator != null) {
                     lyricsScrollAnimator.cancel();
                 }
@@ -1001,7 +1006,10 @@ public class LotusModernPlayerView extends FrameLayout {
         if (audioInfo != null && audioInfo.getCover() != null) {
             coverImageView.setImageBitmap(audioInfo.getCover());
             miniCoverImageView.setImageBitmap(audioInfo.getCover());
-            updateAmbientFromBitmap(audioInfo.getCover());
+            if (lastSampledBitmap != audioInfo.getCover()) {
+                lastSampledBitmap = audioInfo.getCover();
+                updateAmbientFromBitmap(lastSampledBitmap);
+            }
             coverPlaceholder.setVisibility(INVISIBLE);
             miniCoverPlaceholder.setVisibility(INVISIBLE);
         } else if (messageObject != null) {
@@ -1019,6 +1027,7 @@ public class LotusModernPlayerView extends FrameLayout {
                 miniCoverImageView.setImageDrawable(null);
                 coverPlaceholder.setVisibility(VISIBLE);
                 miniCoverPlaceholder.setVisibility(VISIBLE);
+                lastSampledBitmap = null;
                 animateAmbientColor(0xFF282A34);
             }
         }
@@ -1108,14 +1117,13 @@ public class LotusModernPlayerView extends FrameLayout {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         updateGlowAnimationState(playingState);
-        if (seekBarView != null) {
-            seekBarView.setPlaying(playingState);
-        }
+        seekBarView.setPlaying(playingState);
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        seekBarView.stopWaveAnimator();
         if (glowPhaseAnimator != null) {
             glowPhaseAnimator.cancel();
             glowPhaseAnimator = null;
@@ -1128,17 +1136,14 @@ public class LotusModernPlayerView extends FrameLayout {
             lyricsScrollAnimator.cancel();
             lyricsScrollAnimator = null;
         }
-        if (seekBarView != null) {
-            seekBarView.stopWaveAnimator();
-        }
     }
 
     private void updateAmbientFromBitmap(Bitmap bmp) {
-        if (bmp == null || bmp.isRecycled() || !SharedSettings.playerAmbientGlow.get()) {
+        if (bmp == null || bmp.isRecycled()) {
             animateAmbientColors(0xFF282A34, 0xFF3A2D46, 0xFF4F78FF);
             return;
         }
-        int extracted = AndroidUtilities.calcDrawableColor(new android.graphics.drawable.BitmapDrawable(getResources(), bmp))[0];
+        int extracted = org.telegram.utils.lotus.LotusMusicPalette.accent(bmp, 0xFF4F78FF);
         float[] hsl = new float[3];
         ColorUtils.colorToHSL(extracted, hsl);
         hsl[1] = Math.min(0.68f, Math.max(0.22f, hsl[1]));
@@ -1148,9 +1153,7 @@ public class LotusModernPlayerView extends FrameLayout {
         float[] hsl2 = new float[]{(hsl[0] + 34f) % 360f, Math.min(0.72f, hsl[1] + 0.08f), Math.min(0.28f, hsl[2] * 0.90f)};
         int secondary = ColorUtils.HSLToColor(hsl2);
 
-        float[] hslBtn = new float[]{hsl[0], Math.min(0.85f, Math.max(0.45f, hsl[1] + 0.15f)), 0.62f};
-        int btnAccent = ColorUtils.HSLToColor(hslBtn);
-        animateAmbientColors(primary, secondary, btnAccent);
+        animateAmbientColors(primary, secondary, extracted);
     }
 
     private void animateAmbientColor(int target) {
@@ -1160,6 +1163,8 @@ public class LotusModernPlayerView extends FrameLayout {
     private void animateAmbientColors(int targetPrimary, int targetSecondary, int targetBtn) {
         accentButtonColor = targetBtn;
         playPauseButton.setAccentColor(targetBtn);
+        seekBarView.setAccent(targetBtn);
+        for (LotusLyricLineView line : lyricLineViews) line.setAccent(targetBtn);
         if (lyricsButton != null && lyricsMode) {
             lyricsButton.setActiveAccent(true, targetBtn);
         }
@@ -1189,12 +1194,11 @@ public class LotusModernPlayerView extends FrameLayout {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        LotusBeatEngine.pingConsumer();
-        float beat = LotusBeatEngine.sampleBeat(playingState);
-        float energy = LotusBeatEngine.getSmoothedEnergy();
-
         int base = 0xFF0C0D10;
         if (SharedSettings.playerAmbientGlow.get()) {
+            LotusBeatEngine.pingConsumer();
+            float beat = LotusBeatEngine.sampleBeat(playingState);
+            float energy = LotusBeatEngine.getSmoothedEnergy();
             float waveMix = playingState ? (0.5f + 0.5f * (float) Math.sin(glowPhase)) : 0.25f;
             float colorPulse = Math.min(1f, waveMix * 0.55f + beat * 0.45f);
             int accentHighlight = ColorUtils.blendARGB(ambientSecondaryColor, accentButtonColor, 0.38f + beat * 0.42f);
@@ -1236,7 +1240,15 @@ public class LotusModernPlayerView extends FrameLayout {
             }
         } else {
             playPauseButton.setBeatPulse(0f);
-            canvas.drawColor(base);
+            // Static cover tint without a continuous redraw when ambient animation is off.
+            int top = ColorUtils.blendARGB(base, ambientColor, 0.68f);
+            if (staticGradient == null || staticGradientHeight != h || staticGradientColor != top) {
+                staticGradientHeight = h;
+                staticGradientColor = top;
+                staticGradient = new LinearGradient(0, 0, 0, h * 0.88f, top, base, Shader.TileMode.CLAMP);
+            }
+            bgPaint.setShader(staticGradient);
+            canvas.drawRect(0, 0, w, h, bgPaint);
         }
     }
 
@@ -1308,69 +1320,6 @@ public class LotusModernPlayerView extends FrameLayout {
         }
     }
 
-    private static class LyricLineView extends TextView {
-        private boolean active;
-        private boolean past;
-        private float activeProgress;
-        private ValueAnimator colorAnimator;
-
-        LyricLineView(Context context) {
-            super(context);
-            applyVisualState();
-        }
-
-        void setState(boolean active, boolean past, boolean animated) {
-            boolean stateChanged = (this.active != active) || (this.past != past);
-            this.active = active;
-            this.past = past;
-            float target = active ? 1f : 0f;
-            if (!animated || !isAttachedToWindow()) {
-                if (colorAnimator != null) {
-                    colorAnimator.cancel();
-                }
-                activeProgress = target;
-                applyVisualState();
-                return;
-            }
-            if (!stateChanged && Math.abs(activeProgress - target) < 0.01f) {
-                return;
-            }
-            if (Math.abs(activeProgress - target) < 0.01f) {
-                applyVisualState();
-                return;
-            }
-            if (colorAnimator != null) {
-                colorAnimator.cancel();
-            }
-            colorAnimator = ValueAnimator.ofFloat(activeProgress, target);
-            colorAnimator.setDuration(active ? 380L : 460L);
-            colorAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
-            colorAnimator.addUpdateListener(a -> {
-                activeProgress = (float) a.getAnimatedValue();
-                applyVisualState();
-            });
-            colorAnimator.start();
-        }
-
-        private void applyVisualState() {
-            int inactiveColor = past ? 0x70FFFFFF : 0x8AFFFFFF;
-            int color = ColorUtils.blendARGB(inactiveColor, Color.WHITE, activeProgress);
-            setTextColor(color);
-
-            float scale = 1f + 0.055f * activeProgress;
-            setScaleX(scale);
-            setScaleY(scale);
-            setTranslationX(dp(2.5f) * activeProgress);
-
-            if (activeProgress > 0.02f) {
-                int glowAlpha = (int) (96 * activeProgress);
-                setShadowLayer(dpf2(11f) * activeProgress, 0f, 0f, ColorUtils.setAlphaComponent(Color.WHITE, glowAlpha));
-            } else {
-                setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
-            }
-        }
-    }
-
     private static class SlimSeekBarView extends View {
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint bufferPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1419,7 +1368,14 @@ public class LotusModernPlayerView extends FrameLayout {
             if (waveAmpAnimator != null) {
                 waveAmpAnimator.cancel();
                 waveAmpAnimator = null;
+                waveAmplitude = playing ? 1f : 0f;
             }
+        }
+
+        void setAccent(int color) {
+            fillPaint.setColor(ColorUtils.blendARGB(color, Color.WHITE, 0.46f));
+            thumbGlowPaint.setColor(color);
+            invalidate();
         }
 
         void setProgress(float progress) {
@@ -1480,7 +1436,7 @@ public class LotusModernPlayerView extends FrameLayout {
             if (thumbX > pad + dp(1)) {
                 LotusExpressiveEffects.drawWavyLine(
                         canvas, pad, thumbX - dp(2), cy, trackH,
-                        dpf2(2.3f) * waveAmplitude, dp(26), wavePhase, fillPaint
+                        dpf2(2.6f) * waveAmplitude * (1f - dragFactor), dp(26), wavePhase, fillPaint
                 );
             }
 

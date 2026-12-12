@@ -45,6 +45,10 @@ import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.ScaleStateListAnimator;
+import org.telegram.ui.Components.lotus.LotusExpressiveEffects;
+import org.telegram.ui.Components.lotus.LotusLyricLineView;
+import org.telegram.ui.Components.lotus.LotusFlowerView;
 import org.telegram.utils.settings.SharedSettings;
 
 import java.io.ByteArrayOutputStream;
@@ -120,11 +124,13 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         }
 
         public long getLivePositionMs() {
-            if ("telegram".equals(source)) {
+            if ("telegram".equals(source) && userId == getInstance().getCurrentSelfUserId()) {
                 try {
                     MediaController mc = MediaController.getInstance();
                     MessageObject obj = mc.getPlayingMessageObject();
-                    if (obj != null && obj.isMusic() && TextUtils.equals(title, obj.getMusicTitle() != null ? obj.getMusicTitle().trim() : "")) {
+                    if (obj != null && obj.isMusic()
+                            && TextUtils.equals(artist, obj.getMusicAuthor() != null ? obj.getMusicAuthor().trim() : "")
+                            && TextUtils.equals(title, obj.getMusicTitle() != null ? obj.getMusicTitle().trim() : "")) {
                         double durSec = obj.getDuration();
                         if (durSec > 0 && obj.audioProgress >= 0f) {
                             long exact = Math.round(obj.audioProgress * durSec * 1000.0);
@@ -194,6 +200,11 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
     private final Runnable heartbeatRunnable = new Runnable() {
         @Override
         public void run() {
+            // Refresh the local position and TTL even for songs longer than two minutes.
+            if (selfTelegramTrack != null && shouldPublishSelfTrack()) {
+                syncFromTelegramPlayer(true);
+                return;
+            }
             TrackInfo active = resolveActiveSelfTrack();
             if (active != null && active.isActive() && shouldPublishSelfTrack()) {
                 publishTrackAsync(active, true);
@@ -537,6 +548,8 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             if (local != null) {
                 CacheEntry ce = remoteCache.get(userId);
                 if (ce != null && ce.track != null && TextUtils.equals(ce.track.title, local.title)
+                        && TextUtils.equals(ce.track.artist, local.artist)
+                        && TextUtils.equals(ce.track.source, local.source)
                         && (!TextUtils.isEmpty(ce.track.coverUrl) || !TextUtils.isEmpty(ce.track.previewUrl))) {
                     return ce.track;
                 }
@@ -661,11 +674,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         return String.format(Locale.US, "%d:%02d", min, sec);
     }
 
-    /**
-     * Shows an Apple Music / iOS Liquid Glass inspired Now Playing hero sheet with a live
-     * blurred album artwork backdrop, ambient radial glow, marquee title, glowing progress bar,
-     * and built-in 30-second audio preview playback when available.
-     */
+    /** Material 3 listening activity with optional preview and synced lyrics. */
     public static void showTrackSheet(@Nullable BaseFragment fragment, long userId, @Nullable TrackInfo track) {
         if (fragment == null || fragment.getParentActivity() == null || track == null || !track.isActive()) {
             return;
@@ -673,6 +682,81 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         Context context = fragment.getParentActivity();
         Theme.ResourcesProvider rp = fragment.getResourceProvider();
 
+        FrameLayout host = new FrameLayout(context);
+        BottomSheet.Builder builder = new BottomSheet.Builder(context, false, rp);
+        builder.setApplyTopPadding(false);
+        builder.setApplyBottomPadding(false);
+        builder.setCustomView(host);
+        BottomSheet sheet = builder.create();
+        sheet.setBackgroundColor(Color.TRANSPARENT);
+        sheet.fixNavigationBar(0xFF09090F);
+
+        class LiveSheet implements NotificationCenter.NotificationCenterDelegate {
+            TrackBinding current;
+            final Runnable dismissIfStopped = () -> {
+                if (sheet.isShowing() && getInstance().getCachedTrack(userId) == null) sheet.dismiss();
+            };
+
+            void bind(TrackInfo next) {
+                host.removeCallbacks(dismissIfStopped);
+                if (next == null) {
+                    // Players may briefly clear metadata between songs.
+                    host.postDelayed(dismissIfStopped, 1800);
+                    return;
+                }
+                boolean lyrics = false;
+                if (current != null) {
+                    TrackInfo old = current.track;
+                    if (old.title.equals(next.title) && old.artist.equals(next.artist)
+                            && old.source.equals(next.source) && old.durationMs == next.durationMs
+                            && (userId == getInstance().getCurrentSelfUserId() || TextUtils.equals(old.previewUrl, next.previewUrl))) {
+                        current.track = next;
+                        current.refresh.run();
+                        return;
+                    }
+                    lyrics = current.lyrics;
+                    current.dispose.run();
+                    host.removeAllViews();
+                }
+                current = new TrackBinding(next, lyrics);
+                bindTrackContent(fragment, context, rp, userId, host, sheet, current);
+            }
+
+            @Override public void didReceivedNotification(int id, int account, Object... args) {
+                if (sheet.isShowing() && (args.length == 0 || Long.valueOf(userId).equals(args[0]))) {
+                    bind(getInstance().getCachedTrack(userId));
+                }
+            }
+
+            void close() {
+                NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.lotusMusicRpcUpdated);
+                host.removeCallbacks(dismissIfStopped);
+                current.dispose.run();
+            }
+        }
+        LiveSheet live = new LiveSheet();
+        live.bind(track);
+        if (fragment.showDialog(sheet, d -> live.close()) != null) {
+            NotificationCenter.getGlobalInstance().addObserver(live, NotificationCenter.lotusMusicRpcUpdated);
+        } else {
+            live.close();
+        }
+    }
+
+    private static final class TrackBinding {
+        TrackInfo track;
+        boolean lyrics, disposed;
+        Runnable refresh, dispose;
+
+        TrackBinding(TrackInfo track, boolean lyrics) {
+            this.track = track;
+            this.lyrics = lyrics;
+        }
+    }
+
+    private static void bindTrackContent(BaseFragment fragment, Context context, Theme.ResourcesProvider rp, long userId,
+                                         FrameLayout host, BottomSheet sheet, TrackBinding binding) {
+        final TrackInfo track = binding.track;
         int defaultAccent = SharedSettings.lotusAccentColor.get();
         if (defaultAccent == 0) {
             defaultAccent = Theme.getColor(Theme.key_featuredStickers_addButton, rp);
@@ -711,7 +795,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         outer.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override
             public void getOutline(View view, android.graphics.Outline outline) {
-                int r = dp(24);
+                int r = dp(32);
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight() + r, r);
             }
         });
@@ -739,15 +823,6 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         applyVignette.run();
         outer.addView(vignetteView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-        // Layer 3: Subtle top glass edge highlight
-        View topRim = new View(context);
-        GradientDrawable rimBg = new GradientDrawable();
-        rimBg.setCornerRadii(new float[]{dp(24), dp(24), dp(24), dp(24), 0, 0, 0, 0});
-        rimBg.setColor(Color.TRANSPARENT);
-        rimBg.setStroke(dp(1), 0x2AFFFFFF);
-        topRim.setBackground(rimBg);
-        outer.addView(topRim, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(10), dp(20), dp(20));
@@ -761,15 +836,6 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         handleBg.setColor(0x5AFFFFFF);
         handle.setBackground(handleBg);
         root.addView(handle, LayoutHelper.createLinear(38, 4, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 12));
-
-        // Build BottomSheet early so buttons can dismiss it cleanly
-        BottomSheet.Builder builder = new BottomSheet.Builder(context, false, rp);
-        builder.setApplyTopPadding(false);
-        builder.setApplyBottomPadding(false);
-        builder.setCustomView(outer);
-        BottomSheet sheet = builder.create();
-        sheet.setBackgroundColor(Color.TRANSPARENT);
-        sheet.fixNavigationBar(0xFF09090F);
 
         final boolean isOwnTrack = (userId > 0 && userId == getInstance().getCurrentSelfUserId());
         final boolean hasPreview = !isOwnTrack && !TextUtils.isEmpty(track.previewUrl);
@@ -796,12 +862,15 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         liveLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         liveLabel.setTypeface(AndroidUtilities.bold());
         liveLabel.setTextColor(Color.WHITE);
-        liveLabel.setText(formatString(R.string.LotusMusicRpcListeningIn, track.getSourceDisplayName()));
+        liveLabel.setSingleLine(true);
+        liveLabel.setEllipsize(TextUtils.TruncateAt.END);
+        liveLabel.setText(formatString(isOwnTrack ? R.string.LotusMusicRpcOwnListening
+                : R.string.LotusMusicRpcListeningIn, track.getSourceDisplayName()));
         liveRow.addView(liveLabel, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-        headerRow.addView(liveRow, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        headerRow.addView(liveRow, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 1f));
 
         if (hasPreview) {
-            headerRow.addView(new View(context), LayoutHelper.createLinear(0, 1, 1f));
+            headerRow.addView(new View(context), LayoutHelper.createLinear(10, 1));
 
             FrameLayout miniCopyBtn = new FrameLayout(context);
             GradientDrawable miniCopyBg = new GradientDrawable();
@@ -826,32 +895,24 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 hasPreview ? LayoutHelper.MATCH_PARENT : LayoutHelper.WRAP_CONTENT,
                 LayoutHelper.WRAP_CONTENT,
                 hasPreview ? Gravity.NO_GRAVITY : Gravity.CENTER_HORIZONTAL,
-                0, 0, 0, 16));
+                0, 0, 0, 8));
 
         // Shared Hero Stage (Artwork <-> Synced Lyrics with LotusModernPlayerView transition)
         FrameLayout heroStage = new FrameLayout(context);
 
-        // Central Hero Artwork with soft radial color halo
+        // Keep the artwork upright while the flower behind it rotates.
         FrameLayout heroWrap = new FrameLayout(context);
 
-        View haloView = new View(context);
-        Runnable applyHalo = () -> {
-            int c = activeAccent[0];
-            GradientDrawable halo = new GradientDrawable();
-            halo.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-            halo.setGradientRadius(dp(96));
-            halo.setColors(new int[]{ColorUtils.setAlphaComponent(c, 125), ColorUtils.setAlphaComponent(c, 32), Color.TRANSPARENT});
-            haloView.setBackground(halo);
-        };
-        applyHalo.run();
-        heroWrap.addView(haloView, LayoutHelper.createFrame(184, 184, Gravity.CENTER));
+        LotusFlowerView flower = new LotusFlowerView(context);
+        flower.setTint(activeAccent[0]);
+        heroWrap.addView(flower, LayoutHelper.createFrame(200, 200, Gravity.CENTER));
 
         FrameLayout artWrap = new FrameLayout(context);
         GradientDrawable artPlaceholder = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[]{ColorUtils.setAlphaComponent(activeAccent[0], 110), ColorUtils.setAlphaComponent(activeAccent[0], 40)}
         );
-        artPlaceholder.setCornerRadius(dp(22));
+        artPlaceholder.setCornerRadius(dp(36));
         artWrap.setBackground(artPlaceholder);
         artWrap.setClipToOutline(true);
         if (android.os.Build.VERSION.SDK_INT >= 21) {
@@ -860,7 +921,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         artWrap.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override
             public void getOutline(View view, android.graphics.Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(22));
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(36));
             }
         });
 
@@ -869,28 +930,34 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
 
         View artBorder = new View(context);
         GradientDrawable borderDr = new GradientDrawable();
-        borderDr.setCornerRadius(dp(22));
+        borderDr.setCornerRadius(dp(36));
         borderDr.setColor(Color.TRANSPARENT);
         borderDr.setStroke(dp(1.2f), 0x42FFFFFF);
         artBorder.setBackground(borderDr);
         artWrap.addView(artBorder, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-        artWrap.setScaleX(0.86f);
-        artWrap.setScaleY(0.86f);
+        artWrap.setRotation(-7f);
+        artWrap.setScaleX(0.76f);
+        artWrap.setScaleY(0.76f);
         artWrap.setAlpha(0f);
         artWrap.animate()
+                .rotation(0f)
                 .scaleX(1f)
                 .scaleY(1f)
                 .alpha(1f)
-                .setDuration(360)
+                .setDuration(520)
                 .setInterpolator(new android.view.animation.OvershootInterpolator(1.25f))
                 .start();
 
-        heroWrap.addView(artWrap, LayoutHelper.createFrame(144, 144, Gravity.CENTER));
+        heroWrap.addView(artWrap, LayoutHelper.createFrame(146, 146, Gravity.CENTER));
         heroStage.addView(heroWrap, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         // Inline synced lyrics overlay (hidden by default; swaps smoothly with artwork)
         FrameLayout inlineLyricsWrapper = new FrameLayout(context);
+        GradientDrawable lyricSurface = new GradientDrawable();
+        lyricSurface.setCornerRadius(dp(28));
+        lyricSurface.setColor(0x43000000);
+        inlineLyricsWrapper.setBackground(lyricSurface);
         inlineLyricsWrapper.setVisibility(View.GONE);
         inlineLyricsWrapper.setAlpha(0f);
 
@@ -915,7 +982,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
 
         LinearLayout lyricsLinesLayout = new LinearLayout(context);
         lyricsLinesLayout.setOrientation(LinearLayout.VERTICAL);
-        lyricsLinesLayout.setPadding(dp(8), dp(24), dp(8), dp(42));
+        lyricsLinesLayout.setPadding(dp(10), dp(60), dp(10), dp(104));
         lyricsScrollView.addView(lyricsLinesLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         inlineLyricsWrapper.addView(lyricsScrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
@@ -928,11 +995,12 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         inlineLyricsWrapper.addView(lyricsStatusView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
 
         heroStage.addView(inlineLyricsWrapper, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        root.addView(heroStage, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 186, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 10));
+        root.addView(heroStage, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 204, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 10));
 
         // Centered Hero Typography (marquee for long track names)
         TextView titleView = new TextView(context);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 22);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24);
+        titleView.setLetterSpacing(-0.025f);
         titleView.setTypeface(AndroidUtilities.bold());
         titleView.setTextColor(Color.WHITE);
         titleView.setGravity(Gravity.CENTER);
@@ -940,7 +1008,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         titleView.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         titleView.setMarqueeRepeatLimit(-1);
         titleView.setSelected(true);
-        titleView.setShadowLayer(dp(6), 0, dp(2), 0x55000000);
+        enter(titleView, 60);
         titleView.setText(track.title);
         root.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 8, 0, 8, 4));
 
@@ -952,17 +1020,18 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             artistView.setSingleLine(true);
             artistView.setEllipsize(TextUtils.TruncateAt.END);
             artistView.setText(track.artist);
+            enter(artistView, 105);
             root.addView(artistView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 12, 0, 12, 18));
         } else {
             root.addView(new View(context), LayoutHelper.createLinear(1, 12));
         }
 
-        // Apple Music style glowing progress bar
+        // The time belongs to the profile owner, independent of preview playback.
         final Handler ticker = new Handler(Looper.getMainLooper());
         Runnable tickRunnable = null;
-        final GlowProgressBarView[] progressBarRef = new GlowProgressBarView[1];
+        final WaveProgressView[] progressBarRef = new WaveProgressView[1];
         if (track.durationMs > 0) {
-            GlowProgressBarView progressBar = new GlowProgressBarView(context, activeAccent[0]);
+            WaveProgressView progressBar = new WaveProgressView(context, activeAccent[0]);
             progressBarRef[0] = progressBar;
             root.addView(progressBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 14, 0, 0, 0, 5));
 
@@ -985,7 +1054,8 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             tickRunnable = new Runnable() {
                 @Override
                 public void run() {
-                    long pos = track.getLivePositionMs();
+                    if (binding.disposed) return;
+                    long pos = binding.track.getLivePositionMs();
                     elapsedTv.setText(formatMs(pos));
                     float frac = Math.min(1f, (float) pos / (float) track.durationMs);
                     progressBar.setProgress(frac);
@@ -994,11 +1064,10 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                     }
                 }
             };
-            final Runnable finalTick = tickRunnable;
-            progressBar.post(finalTick);
+
         }
 
-        // Bottom Liquid Glass action buttons (with optional built-in 30s preview player!)
+        // Connected Material buttons with a tonal secondary action.
         LinearLayout actions = new LinearLayout(context);
         actions.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -1010,11 +1079,9 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             LinearLayout previewBtn = new LinearLayout(context);
             previewBtn.setOrientation(LinearLayout.HORIZONTAL);
             previewBtn.setGravity(Gravity.CENTER);
-            GradientDrawable previewBg = new GradientDrawable();
-            previewBg.setCornerRadius(dp(16));
+            GradientDrawable previewBg = actionShape(true);
             previewBg.setColor(0x28FFFFFF);
-            previewBg.setStroke(dp(1), 0x3CFFFFFF);
-            previewBtn.setBackground(previewBg);
+            setRipple(previewBtn, previewBg);
 
             PlayPauseIconView ppIcon = new PlayPauseIconView(context);
             previewBtn.addView(ppIcon, LayoutHelper.createLinear(18, 18, Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
@@ -1056,7 +1123,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                     mp.setDataSource(track.previewUrl);
                     mp.setOnPreparedListener(player -> {
                         previewPreparing[0] = false;
-                        if (!sheet.isShowing()) {
+                        if (binding.disposed || !sheet.isShowing()) {
                             try { player.release(); } catch (Throwable ignore) {}
                             return;
                         }
@@ -1085,16 +1152,14 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                     FileLog.e(e);
                 }
             });
-            actions.addView(previewBtn, LayoutHelper.createLinear(0, 48, 1f, 0, 0, 8, 0));
+            actions.addView(previewBtn, LayoutHelper.createLinear(0, 52, 1f, 0, 0, 2, 0));
         } else {
             LinearLayout copyBtn = new LinearLayout(context);
             copyBtn.setOrientation(LinearLayout.HORIZONTAL);
             copyBtn.setGravity(Gravity.CENTER);
-            GradientDrawable copyBg = new GradientDrawable();
-            copyBg.setCornerRadius(dp(16));
-            copyBg.setColor(0x24FFFFFF);
-            copyBg.setStroke(dp(1), 0x34FFFFFF);
-            copyBtn.setBackground(copyBg);
+            GradientDrawable copyBg = actionShape(true);
+            copyBg.setColor(0x28FFFFFF);
+            setRipple(copyBtn, copyBg);
             ImageView copyIcon = new ImageView(context);
             copyIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             copyIcon.setImageResource(R.drawable.msg_copy);
@@ -1111,7 +1176,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 sheet.dismiss();
                 BulletinFactory.of(fragment).createSimpleBulletin(R.raw.copy, getString(R.string.LotusMusicRpcCopied)).show();
             });
-            actions.addView(copyBtn, LayoutHelper.createLinear(0, 48, 1f, 0, 0, 8, 0));
+            actions.addView(copyBtn, LayoutHelper.createLinear(0, 52, 1f, 0, 0, 2, 0));
         }
 
         // Find track button with vibrant accent gradient + subtle glass rim
@@ -1120,11 +1185,9 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         findBtn.setGravity(Gravity.CENTER);
         Runnable applyFindBg = () -> {
             int c1 = activeAccent[0];
-            int c2 = ColorUtils.blendARGB(c1, Color.BLACK, 0.22f);
-            GradientDrawable findBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{c1, c2});
-            findBg.setCornerRadius(dp(16));
-            findBg.setStroke(dp(1), 0x38FFFFFF);
-            findBtn.setBackground(findBg);
+            GradientDrawable findBg = actionShape(false);
+            findBg.setColor(c1);
+            setRipple(findBtn, findBg);
         };
         applyFindBg.run();
         ImageView findIcon = new ImageView(context);
@@ -1147,15 +1210,16 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 FileLog.e(e);
             }
         });
-        actions.addView(findBtn, LayoutHelper.createLinear(0, 48, 1f, 8, 0, 0, 0));
+        actions.addView(findBtn, LayoutHelper.createLinear(0, 52, 1f, 2, 0, 0, 0));
 
+        enter(actions, 145);
         root.addView(actions, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         // Bottom Lyrics toggle pill (matches LotusModernPlayerView smooth transition!)
         final boolean[] lyricsMode = new boolean[]{false};
         final boolean[] lyricsRequested = new boolean[]{false};
         final LotusLyricsHelper.LyricsResult[] lyricsResultRef = new LotusLyricsHelper.LyricsResult[1];
-        final java.util.List<TextView> lyricLineViews = new java.util.ArrayList<>();
+        final java.util.List<LotusLyricLineView> lyricLineViews = new java.util.ArrayList<>();
         final int[] activeLyricIdx = new int[]{-1};
         final android.animation.ObjectAnimator[] lyricsScrollAnim = new android.animation.ObjectAnimator[1];
 
@@ -1176,7 +1240,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
 
         Runnable updateLyricsBtnStyle = () -> {
             GradientDrawable lb = new GradientDrawable();
-            lb.setCornerRadius(dp(15));
+            lb.setCornerRadius(dp(24));
             if (lyricsMode[0]) {
                 lb.setColor(ColorUtils.setAlphaComponent(activeAccent[0], 78));
                 lb.setStroke(dp(1), ColorUtils.setAlphaComponent(activeAccent[0], 175));
@@ -1186,7 +1250,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 lb.setStroke(dp(1), 0x2CFFFFFF);
                 lyricsBtnTv.setTextColor(0xE0FFFFFF);
             }
-            lyricsBtn.setBackground(lb);
+            setRipple(lyricsBtn, lb);
         };
         updateLyricsBtnStyle.run();
 
@@ -1195,7 +1259,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             if (!lyricsMode[0] || res == null || !res.hasSynced() || lyricLineViews.isEmpty()) {
                 return;
             }
-            long posMs = track.getLivePositionMs();
+            long posMs = binding.track.getLivePositionMs();
             int targetIdx = -1;
             java.util.List<LotusLyricsHelper.LyricLine> lines = res.syncedLines;
             for (int i = 0; i < lines.size(); i++) {
@@ -1206,28 +1270,24 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 }
             }
             if (targetIdx != activeLyricIdx[0]) {
+                boolean entering = activeLyricIdx[0] < 0;
                 activeLyricIdx[0] = targetIdx;
                 for (int i = 0; i < lyricLineViews.size(); i++) {
-                    TextView tv = lyricLineViews.get(i);
-                    boolean isActive = (i == targetIdx);
-                    boolean isPast = (targetIdx >= 0 && i < targetIdx);
-                    tv.animate().cancel();
-                    tv.animate()
-                            .alpha(isActive ? 1.0f : (isPast ? 0.36f : 0.56f))
-                            .scaleX(isActive ? 1.04f : 0.96f)
-                            .scaleY(isActive ? 1.04f : 0.96f)
-                            .setDuration(260L)
-                            .setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT)
-                            .start();
+                    lyricLineViews.get(i).setState(i == targetIdx, i < targetIdx, true);
                 }
                 if (targetIdx >= 0 && targetIdx < lyricLineViews.size()
                         && (SystemClock.uptimeMillis() - lastUserLyricsScrollMs[0] > 3200L)) {
                     View activeView = lyricLineViews.get(targetIdx);
                     int viewH = lyricsScrollView.getHeight();
                     if (viewH > 0) {
-                        int targetY = Math.max(0, activeView.getTop() - (int) (viewH * 0.34f));
+                        int targetY = Math.max(0, Math.min(lyricsLinesLayout.getHeight() - viewH,
+                                activeView.getTop() - (int) (viewH * 0.34f)));
                         if (lyricsScrollAnim[0] != null) {
                             lyricsScrollAnim[0].cancel();
+                        }
+                        if (entering) {
+                            lyricsScrollView.scrollTo(0, targetY);
+                            return;
                         }
                         lyricsScrollAnim[0] = android.animation.ObjectAnimator.ofInt(
                                 lyricsScrollView, "scrollY", lyricsScrollView.getScrollY(), targetY);
@@ -1239,10 +1299,17 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             }
         };
 
+        Runnable revealLyrics = () -> {
+            if (!lyricsMode[0] || lyricLineViews.isEmpty()) return;
+            activeLyricIdx[0] = -1;
+            syncLyricsPosition.run();
+            LotusLyricLineView.reveal(lyricLineViews, lyricsScrollView);
+        };
+
         final Runnable lyricsTicker = new Runnable() {
             @Override
             public void run() {
-                if (!sheet.isShowing()) return;
+                if (binding.disposed || !sheet.isShowing()) return;
                 if (lyricsMode[0]) {
                     syncLyricsPosition.run();
                 }
@@ -1275,7 +1342,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 LotusLyricsHelper.LyricsResult res = LotusLyricsHelper.resolveLyrics(
                         acc, msgFinal, track.title, track.artist, durSec);
                 AndroidUtilities.runOnUIThread(() -> {
-                    if (!sheet.isShowing()) return;
+                    if (binding.disposed || !sheet.isShowing()) return;
                     lyricsResultRef[0] = res;
                     lyricsLinesLayout.removeAllViews();
                     lyricLineViews.clear();
@@ -1289,30 +1356,18 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                     if (res.hasSynced()) {
                         for (int i = 0; i < res.syncedLines.size(); i++) {
                             LotusLyricsHelper.LyricLine line = res.syncedLines.get(i);
-                            TextView tv = new TextView(context);
+                            LotusLyricLineView tv = new LotusLyricLineView(context);
                             tv.setText(line.text);
-                            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.5f);
+                            tv.setAccent(activeAccent[0]);
+                            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19.5f);
                             tv.setTypeface(AndroidUtilities.bold());
-                            tv.setTextColor(Color.WHITE);
                             tv.setGravity(Gravity.CENTER_HORIZONTAL);
-                            tv.setLineSpacing(dp(2), 1.12f);
-                            tv.setPadding(dp(6), dp(7), dp(6), dp(7));
-                            tv.setAlpha(0f);
-                            tv.setTranslationY(dp(12));
-                            if (i < 12) {
-                                tv.animate().alpha(0.56f).translationY(0f)
-                                        .setStartDelay(i * 22L)
-                                        .setDuration(280L)
-                                        .setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT)
-                                        .start();
-                            } else {
-                                tv.setAlpha(0.56f);
-                                tv.setTranslationY(0f);
-                            }
+                            tv.setLineSpacing(dp(2), 1.08f);
+                            tv.setPadding(dp(8), dp(9), dp(8), dp(9));
                             lyricsLinesLayout.addView(tv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
                             lyricLineViews.add(tv);
                         }
-                        lyricsScrollView.post(syncLyricsPosition);
+                        lyricsScrollView.post(revealLyrics);
                     } else {
                         String[] lines = res.plainText.split("\\r?\\n");
                         for (int i = 0; i < lines.length; i++) {
@@ -1340,18 +1395,22 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             });
         };
 
-        lyricsBtn.setOnClickListener(v -> {
-            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-            lyricsMode[0] = !lyricsMode[0];
+        View.OnClickListener toggleLyrics = v -> {
+            if (v != null) v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            binding.lyrics = lyricsMode[0] = !lyricsMode[0];
             updateLyricsBtnStyle.run();
+            lyricsBtn.setSelected(lyricsMode[0]);
+            lyricsIcon.animate().rotation(lyricsMode[0] ? 180f : 0f).setDuration(320).start();
             if (lyricsMode[0]) {
                 loadLyricsIfNeeded.run();
                 inlineLyricsWrapper.setVisibility(View.VISIBLE);
+                lyricsScrollView.post(revealLyrics);
                 heroWrap.animate().cancel();
                 heroWrap.animate()
                         .alpha(0f)
-                        .scaleX(0.84f)
-                        .scaleY(0.84f)
+                        .rotation(7f)
+                        .scaleX(0.72f)
+                        .scaleY(0.72f)
                         .translationY(dp(14))
                         .setDuration(240L)
                         .setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT)
@@ -1364,8 +1423,11 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                         .start();
                 inlineLyricsWrapper.animate().cancel();
                 inlineLyricsWrapper.setAlpha(0f);
+                inlineLyricsWrapper.setScaleX(0.93f);
+                inlineLyricsWrapper.setScaleY(0.93f);
                 inlineLyricsWrapper.setTranslationY(dp(24));
                 inlineLyricsWrapper.animate()
+                        .scaleX(1f).scaleY(1f)
                         .alpha(1f)
                         .translationY(0f)
                         .setDuration(320L)
@@ -1391,9 +1453,11 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 heroWrap.animate().cancel();
                 heroWrap.setAlpha(0f);
                 heroWrap.setTranslationY(dp(14));
+                heroWrap.setRotation(-6f);
                 heroWrap.setScaleX(0.85f);
                 heroWrap.setScaleY(0.85f);
                 heroWrap.animate()
+                        .rotation(0f)
                         .alpha(1f)
                         .translationY(0f)
                         .scaleX(1f)
@@ -1402,21 +1466,28 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                         .setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT)
                         .start();
             }
-        });
-        root.addView(lyricsBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 42, 0, 10, 0, 0));
+        };
+        lyricsBtn.setOnClickListener(toggleLyrics);
+        enter(lyricsBtn, 185);
+        root.addView(lyricsBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 0, 8, 0, 0));
 
         // Bind artwork, create native stack-blurred backdrop, and tint accents
         Utilities.Callback<Bitmap> bindBitmap = bmp -> {
+            if (binding.disposed || bmp == null || bmp.isRecycled()) return;
             artView.clearColorFilter();
             artView.setScaleType(ImageView.ScaleType.CENTER_CROP);
             artView.setImageBitmap(bmp);
-            int sampled = extractVibrantColor(bmp, activeAccent[0]);
+            int sampled = LotusMusicPalette.accent(bmp, activeAccent[0]);
             activeAccent[0] = sampled;
             applyVignette.run();
-            applyHalo.run();
+            flower.setTint(sampled);
+            for (LotusLyricLineView line : lyricLineViews) line.setAccent(sampled);
             applyFindBg.run();
             updateLyricsBtnStyle.run();
-            eqView.setBarColor(sampled);
+            int highlight = ColorUtils.blendARGB(sampled, Color.WHITE, 0.48f);
+            eqView.setBarColor(highlight);
+            liveBg.setColor(ColorUtils.setAlphaComponent(sampled, 62));
+            liveBg.setStroke(dp(1), ColorUtils.setAlphaComponent(highlight, 100));
             if (progressBarRef[0] != null) {
                 progressBarRef[0].setAccentColor(sampled);
             }
@@ -1435,19 +1506,31 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             }
         };
 
-        if (track.localArtwork != null) {
-            bindBitmap.run(track.localArtwork);
-        } else {
-            artView.setScaleType(ImageView.ScaleType.CENTER);
-            artView.setImageResource(R.drawable.files_music);
-            artView.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
-            if (!TextUtils.isEmpty(track.coverUrl)) {
-                getInstance().loadCoverAsync(track.coverUrl, bindBitmap);
-            }
-        }
-
+        artView.setScaleType(ImageView.ScaleType.CENTER);
+        artView.setImageResource(R.drawable.files_music);
+        artView.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
         final Runnable tickToCancel = tickRunnable;
-        sheet.setOnDismissListener(d -> {
+        final Bitmap[] artwork = {null};
+        final String[] requestedCover = {null};
+        binding.refresh = () -> {
+            if (tickToCancel != null) {
+                ticker.removeCallbacks(tickToCancel);
+                tickToCancel.run();
+            }
+            TrackInfo latest = binding.track;
+            if (latest.localArtwork != null && latest.localArtwork != artwork[0]) {
+                artwork[0] = latest.localArtwork;
+                bindBitmap.run(artwork[0]);
+            } else if (artwork[0] == null && !TextUtils.isEmpty(latest.coverUrl)
+                    && !TextUtils.equals(requestedCover[0], latest.coverUrl)) {
+                requestedCover[0] = latest.coverUrl;
+                getInstance().loadCoverAsync(latest.coverUrl, bmp -> {
+                    if (artwork[0] == null && TextUtils.equals(requestedCover[0], latest.coverUrl)) bindBitmap.run(bmp);
+                });
+            }
+        };
+        binding.dispose = () -> {
+            binding.disposed = true;
             eqView.stop();
             ticker.removeCallbacks(lyricsTicker);
             if (lyricsScrollAnim[0] != null) {
@@ -1466,59 +1549,66 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 }
                 previewPlayer[0] = null;
             }
-        });
-        fragment.showDialog(sheet);
+        };
+        host.addView(outer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        binding.refresh.run();
+        if (binding.lyrics) toggleLyrics.onClick(null);
     }
 
-    /** Apple Music style glowing pill progress bar. */
-    private static final class GlowProgressBarView extends View {
-        private final android.graphics.Paint trackPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.Paint fillPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF rect = new android.graphics.RectF();
-        private float progress = 0f;
-        private int accentColor;
+    private static void enter(View view, long delay) {
+        view.setAlpha(0f);
+        view.setTranslationY(dp(14));
+        view.animate().alpha(1f).translationY(0f).setStartDelay(delay).setDuration(380)
+                .setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT).start();
+    }
 
-        GlowProgressBarView(Context context, int accentColor) {
+    private static GradientDrawable actionShape(boolean left) {
+        float outer = dp(26), inner = dp(8);
+        float start = left ? outer : inner, end = left ? inner : outer;
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadii(new float[]{start, start, end, end, end, end, start, start});
+        return shape;
+    }
+
+    private static void setRipple(View view, GradientDrawable shape) {
+        view.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x36FFFFFF), shape, null));
+        if (view.getStateListAnimator() == null) ScaleStateListAnimator.apply(view, .045f, 1.8f);
+    }
+
+    /** Read-only progress uses the player wave without a draggable handle. */
+    private static final class WaveProgressView extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private float progress;
+        private int accent;
+
+        WaveProgressView(Context context, int color) {
             super(context);
-            this.accentColor = accentColor;
-            trackPaint.setColor(0x2EFFFFFF);
-            setLayerType(LAYER_TYPE_SOFTWARE, null);
-            updateFillPaint();
+            setAccentColor(color);
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            paint.setStrokeWidth(dp(4));
         }
 
         void setAccentColor(int color) {
-            this.accentColor = color;
-            updateFillPaint();
+            accent = ColorUtils.blendARGB(color, Color.WHITE, .48f);
             invalidate();
         }
 
         void setProgress(float fraction) {
-            this.progress = Math.max(0f, Math.min(1f, fraction));
+            progress = Math.max(0f, Math.min(1f, fraction));
             invalidate();
         }
 
-        private void updateFillPaint() {
-            fillPaint.setShadowLayer(dp(5), 0, 0, ColorUtils.setAlphaComponent(accentColor, 180));
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float barH = dp(6);
-            float top = (h - barH) * 0.5f;
-            float rad = barH * 0.5f;
-            rect.set(0, top, w, top + barH);
-            canvas.drawRoundRect(rect, rad, rad, trackPaint);
-
-            float fillW = Math.max(barH, w * progress);
-            fillPaint.setShader(new android.graphics.LinearGradient(
-                    0, 0, fillW, 0,
-                    accentColor, Color.WHITE,
-                    android.graphics.Shader.TileMode.CLAMP));
-            rect.set(0, top, fillW, top + barH);
-            canvas.drawRoundRect(rect, rad, rad, fillPaint);
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            float inset = dp(2), end = getWidth() - inset, y = getHeight() * .5f;
+            float x = inset + (end - inset) * progress;
+            float rest = progress > 0 ? x + dp(8) : inset;
+            paint.setColor(0x45FFFFFF);
+            if (rest < end) canvas.drawLine(rest, y, end, y, paint);
+            paint.setColor(accent);
+            float phase = (SystemClock.uptimeMillis() % 1600L) * (float) (Math.PI / 800);
+            LotusExpressiveEffects.drawWavyLine(canvas, inset, x, y, dp(4), dp(2.5f), dp(28), phase, paint);
+            if (progress > 0 && progress < 1 && isShown()) postInvalidateOnAnimation();
         }
     }
 
@@ -1567,43 +1657,6 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 canvas.drawPath(playPath, paint);
             }
         }
-    }
-
-    private static int extractVibrantColor(@Nullable Bitmap bmp, int fallback) {
-        if (bmp == null || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) {
-            return fallback;
-        }
-        try {
-            Bitmap tiny = Bitmap.createScaledBitmap(bmp, 12, 12, true);
-            float bestScore = -1f;
-            int bestColor = fallback;
-            float[] hsv = new float[3];
-            for (int y = 0; y < tiny.getHeight(); y++) {
-                for (int x = 0; x < tiny.getWidth(); x++) {
-                    int px = tiny.getPixel(x, y);
-                    Color.colorToHSV(px, hsv);
-                    float sat = hsv[1];
-                    float val = hsv[2];
-                    if (val < 0.25f || sat < 0.22f) continue;
-                    float score = sat * 1.3f + val;
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestColor = px;
-                    }
-                }
-            }
-            if (tiny != bmp) {
-                tiny.recycle();
-            }
-            if (bestScore > 0f) {
-                Color.colorToHSV(bestColor, hsv);
-                hsv[1] = Math.max(0.45f, Math.min(0.85f, hsv[1]));
-                hsv[2] = Math.max(0.68f, Math.min(0.95f, hsv[2]));
-                return Color.HSVToColor(hsv);
-            }
-        } catch (Throwable ignore) {
-        }
-        return fallback;
     }
 
     /** Lightweight 3-bar animated live audio equalizer indicator. */
