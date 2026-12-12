@@ -124,7 +124,7 @@ public final class LotusPluginEngine {
         protected void observeInstructionCount(org.mozilla.javascript.Context cx, int instructionCount) {
             if (cx instanceof SandboxedContext) {
                 SandboxedContext scx = (SandboxedContext) cx;
-                if (scx.deadlineMs > 0L && System.currentTimeMillis() > scx.deadlineMs) {
+                if (scx.deadlineMs > 0L && android.os.SystemClock.uptimeMillis() > scx.deadlineMs) {
                     throw new PluginTimeoutError(scx.limitMs);
                 }
             }
@@ -931,6 +931,26 @@ public final class LotusPluginEngine {
         return records.size();
     }
 
+    /** Serializes file picker imports with installs from chat and the code editor. */
+    public void enqueueImport(@NonNull Runnable task) {
+        pluginQueue.postRunnable(task);
+    }
+
+    public interface InstallCallback {
+        void finished(@Nullable PluginRecord record, @Nullable String error);
+    }
+
+    public void installAsync(String source, boolean enable, InstallCallback callback) {
+        enqueueImport(() -> {
+            try {
+                PluginRecord result = installOrUpdateFromSource(source, enable);
+                AndroidUtilities.runOnUIThread(() -> callback.finished(result, result.lastError));
+            } catch (Exception ex) {
+                AndroidUtilities.runOnUIThread(() -> callback.finished(null, formatError(ex)));
+            }
+        });
+    }
+
     @NonNull
     public PluginRecord installOrUpdateFromSource(@NonNull String source, boolean enableImmediately) throws Exception {
         ensureInitializedInternal();
@@ -939,21 +959,17 @@ public final class LotusPluginEngine {
         }
         PluginMeta parsed = parseMetadata(source, null);
         PluginRecord existing = records.get(parsed.id);
-        if (existing != null && existing.meta.sourceFile != null && existing.meta.sourceFile.exists()) {
-            File targetPreview = new File(getPluginsDir(), parsed.id + parsed.language.extension);
-            if (!existing.meta.sourceFile.equals(targetPreview)) {
-                //noinspection ResultOfMethodCallIgnored
-                existing.meta.sourceFile.delete();
-            }
-        }
         File target = new File(getPluginsDir(), parsed.id + parsed.language.extension);
         writeFileAtomic(target, source);
         PluginMeta meta = parseMetadata(source, target);
 
-        boolean wasEnabled = existing != null && existing.enabled;
+        // Keep the previous source if writing the replacement failed.
+        if (existing != null && existing.meta.sourceFile != null && !existing.meta.sourceFile.equals(target)) {
+            existing.meta.sourceFile.delete();
+        }
         unloadPluginInternal(meta.id);
 
-        boolean shouldEnable = enableImmediately || wasEnabled;
+        boolean shouldEnable = enableImmediately;
         if (enableImmediately && !SharedSettings.lotusPluginsEnabled.get()) {
             SharedSettings.lotusPluginsEnabled.set(true);
         }
@@ -1132,6 +1148,9 @@ public final class LotusPluginEngine {
             String evalCode = record.meta.language == PluginLanguage.PYTHON
                     ? LotusPythonTranspiler.transpile(source)
                     : source;
+            // The trusted bridge and Python translation are host work. Start the
+            // plugin budget here, shared by evaluation, settings and onLoad.
+            cx.deadlineMs = android.os.SystemClock.uptimeMillis() + HOOK_TIMEOUT_BG_MS;
             Object evalResult = cx.evaluateString(scope, evalCode, record.meta.id + record.meta.language.extension, 1, null);
             Scriptable pluginObj = registeredHolder[0];
             if (pluginObj == null) {
@@ -1169,6 +1188,11 @@ public final class LotusPluginEngine {
             dynamicMenusByPlugin.remove(record.meta.id);
             record.loaded = false;
             record.lastError = formatError(t);
+            if (t instanceof PluginTimeoutError) {
+                record.enabled = false;
+                record.autoDisabledByCrash = true;
+                statePrefs.edit().putBoolean(KEY_ENABLED_PREFIX + record.meta.id, false).apply();
+            }
             record.addLog("ERROR", "Load failed: " + record.lastError);
             FileLog.e("LotusPluginEngine.loadPluginInternal[" + record.meta.id + "]", t);
         } finally {
@@ -2245,7 +2269,7 @@ public final class LotusPluginEngine {
     private SandboxedContext enterContext(long timeoutMs) {
         SandboxedContext cx = (SandboxedContext) contextFactory.enterContext();
         cx.limitMs = timeoutMs;
-        cx.deadlineMs = System.currentTimeMillis() + timeoutMs;
+        cx.deadlineMs = android.os.SystemClock.uptimeMillis() + timeoutMs;
         return cx;
     }
 

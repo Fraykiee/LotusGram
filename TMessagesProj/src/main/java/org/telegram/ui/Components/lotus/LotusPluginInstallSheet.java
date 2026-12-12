@@ -100,18 +100,24 @@ public final class LotusPluginInstallSheet {
         Theme.ResourcesProvider rp = fragment.getResourceProvider();
         PluginMeta meta = LotusPluginEngine.parseMetadata(source, sourceFile);
         LotusPluginEngine engine = LotusPluginEngine.getInstance();
-        boolean isUpdate = engine.getPlugin(meta.id) != null;
+        PluginRecord existing = engine.getPlugin(meta.id);
+        boolean isUpdate = existing != null;
 
         int sheetBg = Theme.getColor(Theme.key_dialogBackground, rp);
         int textPrimary = Theme.getColor(Theme.key_dialogTextBlack, rp);
         int textSecondary = Theme.getColor(Theme.key_dialogTextGray3, rp);
         boolean isDark = ColorUtils.calculateLuminance(sheetBg) < 0.45;
         int accent = LotusSettingsUI.resolveAccent(rp);
-        int cardBg = isDark ? ColorUtils.setAlphaComponent(Color.WHITE, 14) : ColorUtils.setAlphaComponent(Color.BLACK, 10);
+        int cardBg = ColorUtils.blendARGB(sheetBg, accent, isDark ? .14f : .08f);
 
         BottomSheet.Builder builder = new BottomSheet.Builder(ctx, false, rp);
         ScrollView outerScroll = new ScrollView(ctx);
         outerScroll.setFillViewport(true);
+        GradientDrawable surface = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{ColorUtils.blendARGB(sheetBg, accent, isDark ? .23f : .13f), sheetBg, sheetBg});
+        surface.setCornerRadii(new float[]{dp(32), dp(32), dp(32), dp(32), 0, 0, 0, 0});
+        outerScroll.setBackground(surface);
+        outerScroll.setVerticalScrollBarEnabled(false);
 
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -119,7 +125,11 @@ public final class LotusPluginInstallSheet {
         outerScroll.addView(root, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
-        // Top-right floating pill: Translate + View Source buttons (exteraGram-style)
+        View handle = new View(ctx);
+        handle.setBackground(Theme.createRoundRectDrawable(dp(2), ColorUtils.setAlphaComponent(textPrimary, 72)));
+        root.addView(handle, LayoutHelper.createLinear(36, 4, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 8));
+
+        // Source and translation remain accessible without opening a submenu.
         FrameLayout topBar = new FrameLayout(ctx);
         LinearLayout quickPill = new LinearLayout(ctx);
         quickPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -149,7 +159,11 @@ public final class LotusPluginInstallSheet {
         topBar.addView(quickPill, LayoutHelper.createFrame(
                 LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.RIGHT | Gravity.TOP));
 
-        // Centered 78dp plugin icon with bottom-right circular puzzle badge
+        ScaleStateListAnimator.apply(sourceBtn);
+        ScaleStateListAnimator.apply(translateBtn);
+        LotusFlowerView flower = new LotusFlowerView(ctx);
+        flower.setTint(accent);
+        topBar.addView(flower, LayoutHelper.createFrame(116, 116, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 8, 0, 0));
         FrameLayout iconWrapper = new FrameLayout(ctx);
         FrameLayout iconBox = new FrameLayout(ctx);
         iconBox.setOutlineProvider(new ViewOutlineProvider() {
@@ -162,7 +176,7 @@ public final class LotusPluginInstallSheet {
         GradientDrawable iconBg = new GradientDrawable();
         iconBg.setCornerRadius(dp(20));
         int iconTint = meta.accentColor != 0 ? meta.accentColor : accent;
-        iconBg.setColor(ColorUtils.setAlphaComponent(iconTint, isDark ? 55 : 32));
+        iconBg.setColor(ColorUtils.blendARGB(sheetBg, iconTint, isDark ? .24f : .12f));
         iconBox.setBackground(iconBg);
 
         Bitmap previewBmp = LotusPluginIconManager.getInstance().getIconBitmap(meta.id, meta.icon);
@@ -213,13 +227,14 @@ public final class LotusPluginInstallSheet {
         badgeCircle.addView(badgeIcon, LayoutHelper.createFrame(13, 13, Gravity.CENTER));
         iconWrapper.addView(badgeCircle, LayoutHelper.createFrame(26, 26, Gravity.RIGHT | Gravity.BOTTOM));
 
-        topBar.addView(iconWrapper, LayoutHelper.createFrame(86, 86, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 12, 0, 0));
+        topBar.addView(iconWrapper, LayoutHelper.createFrame(86, 86, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 0, 23, 0, 0));
         root.addView(topBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
 
         // Centered Title
         TextView nameTv = new TextView(ctx);
         nameTv.setText(meta.name);
-        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 21);
+        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24);
+        nameTv.setLetterSpacing(-0.02f);
         nameTv.setTypeface(AndroidUtilities.bold());
         nameTv.setTextColor(textPrimary);
         nameTv.setGravity(Gravity.CENTER);
@@ -238,7 +253,7 @@ public final class LotusPluginInstallSheet {
 
         // Centered Trust / Engine badge pill
         boolean hasHighRisk = meta.hasPermission(LotusPluginModels.PERM_NETWORK);
-        int pillColor = hasHighRisk ? 0xFFF59E0B : 0xFF10B981;
+        int pillColor = hasHighRisk ? 0xFFF59E0B : accent;
         LinearLayout trustPill = new LinearLayout(ctx);
         trustPill.setOrientation(LinearLayout.HORIZONTAL);
         trustPill.setGravity(Gravity.CENTER_VERTICAL);
@@ -249,16 +264,14 @@ public final class LotusPluginInstallSheet {
         trustPill.setBackground(trustBg);
 
         ImageView trustIcon = new ImageView(ctx);
-        trustIcon.setImageResource(hasHighRisk ? R.drawable.ic_lotus_safe_mode : R.drawable.verified_area);
+        trustIcon.setImageResource(hasHighRisk ? R.drawable.ic_lotus_safe_mode : R.drawable.ic_lotus_plugin_file);
         trustIcon.setColorFilter(new PorterDuffColorFilter(pillColor, PorterDuff.Mode.SRC_IN));
         trustPill.addView(trustIcon, LayoutHelper.createLinear(15, 15, 0, 0, 6, 0));
 
         TextView trustTv = new TextView(ctx);
         trustTv.setText(hasHighRisk
                 ? getString(R.string.LotusPluginSourceNetworkBadge)
-                : (meta.language == LotusPluginModels.PluginLanguage.PYTHON
-                        ? getString(R.string.LotusPluginSourceVerifiedExtera)
-                        : getString(R.string.LotusPluginSourceSandboxed)));
+                : meta.language.badge + "  ·  " + meta.language.extension);
         trustTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         trustTv.setTypeface(AndroidUtilities.bold());
         trustTv.setTextColor(pillColor);
@@ -347,7 +360,7 @@ public final class LotusPluginInstallSheet {
         warnCard.setOrientation(LinearLayout.VERTICAL);
         warnCard.setPadding(dp(14), dp(13), dp(14), dp(13));
         GradientDrawable warnCardBg = new GradientDrawable();
-        warnCardBg.setCornerRadius(dp(16));
+        warnCardBg.setCornerRadius(dp(24));
         warnCardBg.setColor(cardBg);
         warnCard.setBackground(warnCardBg);
 
@@ -363,7 +376,7 @@ public final class LotusPluginInstallSheet {
         warnIconBox.setBackground(warnIconBg);
 
         ImageView warnIcon = new ImageView(ctx);
-        warnIcon.setImageResource(hasHighRisk || usesHooks ? R.drawable.msg_info : R.drawable.verified_area);
+        warnIcon.setImageResource(R.drawable.ic_lotus_safe_mode);
         warnIcon.setColorFilter(new PorterDuffColorFilter(warnColor, PorterDuff.Mode.SRC_IN));
         warnIconBox.addView(warnIcon, LayoutHelper.createFrame(18, 18, Gravity.CENTER));
         warnHeaderRow.addView(warnIconBox, LayoutHelper.createLinear(34, 34, 0, 0, 12, 0));
@@ -372,9 +385,7 @@ public final class LotusPluginInstallSheet {
         warnTextCol.setOrientation(LinearLayout.VERTICAL);
 
         TextView warnTitle = new TextView(ctx);
-        warnTitle.setText(hasHighRisk || usesHooks
-                ? getString(R.string.LotusPluginHasWarningsTitle)
-                : getString(R.string.LotusPluginNoWarningsTitle));
+        warnTitle.setText(getString(R.string.LotusPluginPermissionsTitle) + " · " + meta.permissions.size());
         warnTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         warnTitle.setTypeface(AndroidUtilities.bold());
         warnTitle.setTextColor(textPrimary);
@@ -413,7 +424,10 @@ public final class LotusPluginInstallSheet {
         if (usesSettings) {
             chipsRow.addView(makeChip(ctx, getString(R.string.LotusPluginChipSettings), accent, isDark));
         }
-        chipsRow.addView(makeChip(ctx, meta.language.badge + " · " + meta.language.extension, meta.language.badgeColor, isDark));
+        if (hasHighRisk) {
+            chipsRow.addView(makeChip(ctx, meta.language.badge + " · " + meta.language.extension, meta.language.badgeColor, isDark));
+        }
+        chipsScroll.setVisibility(chipsRow.getChildCount() == 0 ? View.GONE : View.VISIBLE);
         warnCard.addView(chipsScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
 
         // Expandable detailed permissions list
@@ -442,7 +456,9 @@ public final class LotusPluginInstallSheet {
         }
         warnCard.addView(permsDetailBox);
 
+        ScaleStateListAnimator.apply(warnCard, .02f, 1.4f);
         warnCard.setOnClickListener(v -> {
+            animateExpansion(root);
             boolean expanded = permsDetailBox.getVisibility() == View.VISIBLE;
             permsDetailBox.setVisibility(expanded ? View.GONE : View.VISIBLE);
             chevron.animate().rotation(expanded ? 0f : 90f).setDuration(180).start();
@@ -468,16 +484,18 @@ public final class LotusPluginInstallSheet {
         root.addView(codeScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 190, 0, 0, 0, 14));
 
         sourceBtn.setOnClickListener(v -> {
+            animateExpansion(root);
             boolean showing = codeScroll.getVisibility() == View.VISIBLE;
             codeScroll.setVisibility(showing ? View.GONE : View.VISIBLE);
             sourceBtn.setColorFilter(new PorterDuffColorFilter(showing ? textPrimary : accent, PorterDuff.Mode.SRC_IN));
         });
 
+        builder.setApplyTopPadding(false);
         builder.setCustomView(outerScroll);
         BottomSheet sheet = builder.create();
 
-        // Enable after install checkbox state (checked by default)
-        final boolean[] enableAfterInstall = new boolean[]{true};
+        sheet.setBackgroundColor(Color.TRANSPARENT);
+        final boolean[] enableAfterInstall = new boolean[]{existing == null || existing.enabled};
 
         // Full-width rounded pill Install / Update CTA button
         TextView installBtn = new TextView(ctx);
@@ -488,36 +506,8 @@ public final class LotusPluginInstallSheet {
         installBtn.setTextColor(Color.WHITE);
         installBtn.setBackground(Theme.createSimpleSelectorRoundRectDrawable(
                 dp(25), accent, ColorUtils.blendARGB(accent, Color.BLACK, 0.14f)));
-        ScaleStateListAnimator.apply(installBtn, 0.015f, 1.2f);
-        installBtn.setOnClickListener(v -> {
-            try {
-                String sourceToSave = source;
-                if (meta.language == LotusPluginModels.PluginLanguage.PYTHON && !source.contains("__id__") && sourceFile != null) {
-                    sourceToSave = "__id__ = \"" + meta.id + "\"\n__name__ = \"" + meta.name + "\"\n" + source;
-                }
-                PluginRecord installed = engine.installOrUpdateFromSource(sourceToSave, enableAfterInstall[0]);
-                sheet.dismiss();
-                if (!enableAfterInstall[0] || installed.loaded || org.telegram.utils.settings.SharedSettings.lotusPluginsSafeMode.get()) {
-                    BulletinFactory.of(fragment).createSimpleBulletin(
-                            R.raw.contact_check,
-                            getString(R.string.LotusPluginInstalledToast) + ": " + installed.meta.name
-                    ).show();
-                } else {
-                    BulletinFactory.of(fragment).createErrorBulletin(
-                            installed.lastError != null ? installed.lastError : getString(R.string.LotusPluginLoadError)
-                    ).show();
-                }
-                if (onInstalled != null) {
-                    onInstalled.run();
-                }
-            } catch (Throwable t) {
-                sheet.dismiss();
-                BulletinFactory.of(fragment).createErrorBulletin(
-                        t.getMessage() != null ? t.getMessage() : getString(R.string.LotusPluginLoadError)
-                ).show();
-            }
-        });
-        root.addView(installBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50, 0, 2, 0, 12));
+        ScaleStateListAnimator.apply(installBtn, 0.045f, 1.6f);
+
 
         // Centered "Включить после установки" row (exteraGram-style, crisp in all themes)
         LinearLayout enableRow = new LinearLayout(ctx);
@@ -535,13 +525,71 @@ public final class LotusPluginInstallSheet {
         enableLabel.setTextColor(textPrimary);
         enableRow.addView(enableLabel);
 
+        enableRow.setMinimumHeight(dp(48));
+        enableRow.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(16), cardBg, ColorUtils.blendARGB(cardBg, accent, .18f)));
+        ScaleStateListAnimator.apply(enableRow, .025f, 1.3f);
+        enableRow.setSelected(enableAfterInstall[0]);
         enableRow.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            v.setSelected(!enableAfterInstall[0]);
             enableAfterInstall[0] = !enableAfterInstall[0];
             checkBox.setChecked(enableAfterInstall[0], true);
         });
-        root.addView(enableRow, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        root.addView(enableRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        root.addView(installBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 54));
+        installBtn.setOnClickListener(v -> {
+            if (!v.isEnabled()) return;
+            v.setEnabled(false);
+            enableRow.setEnabled(false);
+            installBtn.setText(getString(R.string.LotusPluginInstalling));
+            installBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_lotus_plugin_file, 0, 0, 0);
+            installBtn.setPadding(dp(20), 0, dp(20), 0);
+            boolean enable = enableAfterInstall[0];
+            String sourceToSave = source;
+            if (meta.language == LotusPluginModels.PluginLanguage.PYTHON && !source.contains("__id__") && sourceFile != null) {
+                sourceToSave = "__id__ = \"" + meta.id + "\"\n__name__ = \"" + meta.name + "\"\n" + source;
+            }
+            engine.installAsync(sourceToSave, enable, (installed, error) -> {
+                if (sheet.isShowing()) sheet.dismiss();
+                if (fragment.getParentActivity() == null) return;
+                if (installed != null && TextUtils.isEmpty(error)) {
+                    BulletinFactory.of(fragment).createSimpleBulletin(R.raw.contact_check,
+                            getString(R.string.LotusPluginInstalledToast) + ": " + installed.meta.name).show();
+                } else {
+                    BulletinFactory.of(fragment).createErrorBulletin(TextUtils.isEmpty(error)
+                            ? getString(R.string.LotusPluginLoadError) : error).show();
+                }
+                if (installed != null && onInstalled != null) onInstalled.run();
+            });
+        });
 
+        iconWrapper.setScaleX(.65f);
+        iconWrapper.setScaleY(.65f);
+        iconWrapper.setRotation(-12f);
+        iconWrapper.animate().rotation(0).scaleX(1).scaleY(1).setDuration(520)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.45f)).start();
+        badgeCircle.setScaleX(0);
+        badgeCircle.setScaleY(0);
+        badgeCircle.animate().scaleX(1).scaleY(1).setStartDelay(160).setDuration(310)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(2f)).start();
+        for (int n = 2; n < root.getChildCount(); n++) {
+            View row = root.getChildAt(n);
+            if (row.getVisibility() != View.VISIBLE) continue;
+            row.setAlpha(0f);
+            row.setTranslationY(dp(14));
+            row.animate().alpha(1).translationY(0).setStartDelay((n - 2) * 32L).setDuration(340)
+                    .setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT).start();
+        }
         fragment.showDialog(sheet);
+    }
+
+    private static void animateExpansion(LinearLayout root) {
+        android.transition.TransitionSet change = new android.transition.TransitionSet();
+        change.addTransition(new android.transition.ChangeBounds());
+        change.addTransition(new android.transition.Fade());
+        change.setDuration(240);
+        change.setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT);
+        android.transition.TransitionManager.beginDelayedTransition(root, change);
     }
 
     private static final class InstallCheckCircleView extends View {
@@ -725,25 +773,23 @@ public final class LotusPluginInstallSheet {
         TextView saveBtn = makeButton(ctx, getString(R.string.LotusPluginSaveReload), accent, Color.WHITE);
         saveBtn.setOnClickListener(v -> {
             String code = editor.getText() != null ? editor.getText().toString() : "";
-            try {
-                PluginRecord rec = LotusPluginEngine.getInstance().installOrUpdateFromSource(code, true);
-                if (!rec.loaded && !TextUtils.isEmpty(rec.lastError)) {
-                    errorTv.setText(rec.lastError);
+            saveBtn.setEnabled(false);
+            saveBtn.setText(getString(R.string.LotusPluginInstalling));
+            LotusPluginEngine.getInstance().installAsync(code, true, (rec, error) -> {
+                if (!sheet.isShowing()) return;
+                saveBtn.setEnabled(true);
+                saveBtn.setText(getString(R.string.LotusPluginSaveReload));
+                if (rec == null || !TextUtils.isEmpty(error)) {
+                    errorTv.setText(TextUtils.isEmpty(error) ? getString(R.string.LotusPluginLoadError) : error);
                     errorTv.setVisibility(View.VISIBLE);
                     return;
                 }
                 sheet.dismiss();
-                BulletinFactory.of(fragment).createSimpleBulletin(
-                        R.raw.contact_check,
-                        getString(R.string.LotusPluginSavedReloaded) + ": " + rec.meta.name
-                ).show();
-                if (onSaved != null) {
-                    onSaved.run();
-                }
-            } catch (Throwable t) {
-                errorTv.setText(t.getMessage() != null ? t.getMessage() : getString(R.string.LotusPluginLoadError));
-                errorTv.setVisibility(View.VISIBLE);
-            }
+                if (fragment.getParentActivity() == null) return;
+                BulletinFactory.of(fragment).createSimpleBulletin(R.raw.contact_check,
+                        getString(R.string.LotusPluginSavedReloaded) + ": " + rec.meta.name).show();
+                if (onSaved != null) onSaved.run();
+            });
         });
         btnRow.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(46), 1.5f));
         root.addView(btnRow, new LinearLayout.LayoutParams(

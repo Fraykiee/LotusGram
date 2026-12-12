@@ -12635,6 +12635,8 @@
     <string name="LotusPluginsGallerySection">Curated Starter Gallery (PY + JS)</string>
     <string name="LotusPluginInstalledBadge">Installed</string>
     <string name="LotusPluginActiveBadge">Active</string>
+    <string name="LotusPluginInstalling">Installing…</string>
+    <string name="LotusPluginStartupTimeout">Startup timed out. Try reloading the plugin.</string>
     <string name="LotusPluginInstall">Install</string>
     <string name="LotusPluginUpdate">Update</string>
     <string name="LotusPluginInstalledToast">Plugin installed</string>

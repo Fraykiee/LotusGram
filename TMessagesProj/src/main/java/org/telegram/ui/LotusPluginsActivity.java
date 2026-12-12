@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Canvas;
+import android.view.MotionEvent;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -98,6 +99,7 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
 
     private static final int TAB_INSTALLED = 0;
     private static final int TAB_GALLERY = 1;
+    private static final int TAB_FILE = 2;
 
     private static final int ID_MASTER_CARD = 1;
     private static final int ID_SEGMENTED_BAR = 2;
@@ -196,24 +198,15 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
         segmentedBarView = new SegmentedActionBarView(
                 context,
                 getResourceProvider(),
-                () -> {
-                    activeTab = TAB_INSTALLED;
-                    refreshList();
-                },
-                () -> {
-                    activeTab = TAB_GALLERY;
-                    refreshList();
-                },
-                this::openFilePicker
+                () -> selectTab(TAB_INSTALLED),
+                () -> selectTab(TAB_GALLERY),
+                () -> selectTab(TAB_FILE)
         );
 
         emptyStateView = new EmptyPluginsStateView(
                 context,
                 getResourceProvider(),
-                () -> {
-                    activeTab = TAB_GALLERY;
-                    refreshList();
-                },
+                () -> selectTab(TAB_GALLERY),
                 this::openFilePicker
         );
 
@@ -364,47 +357,84 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
         return getString(R.string.LotusPluginsTitle);
     }
 
-    private void attachTabSwipeGesture(RecyclerListView targetList) {
-        if (targetList == null) return;
-        final float[] downPos = new float[2];
-        final boolean[] tracking = new boolean[1];
-        final int edgeGuardPx = dp(42);
-        final int swipeThresholdPx = dp(52);
-        targetList.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
-            @Override
-            public boolean onInterceptTouchEvent(@androidx.annotation.NonNull RecyclerView rv, @androidx.annotation.NonNull android.view.MotionEvent e) {
-                if (!SharedSettings.lotusPluginsEnabled.get()) {
-                    tracking[0] = false;
-                    return false;
+    private boolean edgeSwipe;
+
+    @Override
+    public boolean isSwipeBackEnabled(MotionEvent event) {
+        if (event == null || !SharedSettings.lotusPluginsEnabled.get()) return true;
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) edgeSwipe = event.getX() <= dp(24);
+        return edgeSwipe || activeTab == TAB_INSTALLED;
+    }
+
+    private void selectTab(int tab) {
+        if (tab < TAB_INSTALLED || tab > TAB_FILE || tab == activeTab || listView == null) return;
+        int direction = tab > activeTab ? 1 : -1;
+        activeTab = tab;
+        listView.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+        listView.stopScroll();
+        listView.adapter.update(false);
+        listView.scrollToPosition(0);
+        listView.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                listView.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (activeTab != tab) return true;
+                for (int n = 0; n < listView.getChildCount(); n++) {
+                    View row = listView.getChildAt(n);
+                    if (listView.getChildAdapterPosition(row) < 2) continue;
+                    android.view.animation.TranslateAnimation slide = new android.view.animation.TranslateAnimation(
+                            direction * dp(46), 0, 0, 0);
+                    slide.setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT);
+                    slide.setDuration(300);
+                    slide.setStartOffset(Math.min(90, n * 16));
+                    slide.setFillBefore(true);
+                    row.startAnimation(slide);
                 }
-                int action = e.getActionMasked();
-                if (action == android.view.MotionEvent.ACTION_DOWN) {
-                    downPos[0] = e.getX();
-                    downPos[1] = e.getY();
-                    tracking[0] = downPos[0] > edgeGuardPx;
-                } else if (action == android.view.MotionEvent.ACTION_MOVE && tracking[0]) {
-                    float dx = e.getX() - downPos[0];
-                    float dy = e.getY() - downPos[1];
-                    if (Math.abs(dy) > dp(28) && Math.abs(dy) > Math.abs(dx)) {
-                        tracking[0] = false;
-                    } else if (Math.abs(dx) > swipeThresholdPx && Math.abs(dx) > Math.abs(dy) * 1.5f) {
-                        tracking[0] = false;
-                        if (dx < 0 && activeTab == TAB_INSTALLED) {
-                            activeTab = TAB_GALLERY;
-                            rv.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
-                            refreshList();
-                            return true;
-                        } else if (dx > 0 && activeTab == TAB_GALLERY) {
-                            activeTab = TAB_INSTALLED;
-                            rv.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
-                            refreshList();
+                return true;
+            }
+        });
+    }
+
+    private void attachTabSwipeGesture(RecyclerListView targetList) {
+        final int slop = android.view.ViewConfiguration.get(targetList.getContext()).getScaledTouchSlop();
+        targetList.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
+            float downX, downY;
+            boolean tracking;
+
+            @Override public boolean onInterceptTouchEvent(RecyclerView rv, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getX();
+                        downY = event.getY();
+                        tracking = downX > dp(24) && downX < rv.getWidth() - dp(24)
+                                && SharedSettings.lotusPluginsEnabled.get();
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (!tracking) break;
+                        float dx = Math.abs(event.getX() - downX);
+                        float dy = Math.abs(event.getY() - downY);
+                        if (dy > slop && dy >= dx) tracking = false;
+                        else if (dx > slop && dx > dy * 1.4f) {
+                            rv.getParent().requestDisallowInterceptTouchEvent(true);
                             return true;
                         }
-                    }
-                } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
-                    tracking[0] = false;
+                        break;
+                    default:
+                        tracking = false;
                 }
                 return false;
+            }
+
+            @Override public void onTouchEvent(RecyclerView rv, MotionEvent event) {
+                if (event.getPointerCount() > 1 || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    tracking = false;
+                }
+                if (event.getActionMasked() != MotionEvent.ACTION_UP || !tracking) return;
+                tracking = false;
+                float dx = event.getX() - downX;
+                if (Math.abs(dx) >= dp(40) && Math.abs(dx) > Math.abs(event.getY() - downY)) {
+                    int next = activeTab + (dx < 0 ? 1 : -1);
+                    rv.post(() -> selectTab(next));
+                }
             }
         });
     }
@@ -449,6 +479,23 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
             items.add(UItem.asCustom(ID_SEGMENTED_BAR, segmentedBarView));
         }
 
+        if (activeTab == TAB_FILE) {
+            if (bottomCtaWrapper != null) bottomCtaWrapper.setVisibility(View.GONE);
+            items.add(LotusSettingsUI.LotusActionCell.Factory.of(SUB_IMPORT_FILE, R.drawable.msg_download,
+                    LotusSettingsUI.resolveAccent(getResourceProvider()), getString(R.string.LotusPluginsTabFromFile),
+                    ".plugin  ·  .py  ·  .lplugin", null));
+            items.add(LotusSettingsUI.LotusActionCell.Factory.of(SUB_IMPORT_CLIPBOARD, R.drawable.msg_copy,
+                    0xFF2EB88B, getString(R.string.LotusPluginImportClipboard), getString(R.string.LotusPluginImportClipboardInfo), null));
+            items.add(UItem.asHeader(getString(R.string.LotusPluginToolsSection)));
+            items.add(LotusSettingsUI.LotusActionCell.Factory.of(SUB_CREATE_PY, R.drawable.ic_lotus_python,
+                    0xFF5187E9, getString(R.string.LotusPluginCreatePython), null, null));
+            items.add(LotusSettingsUI.LotusActionCell.Factory.of(SUB_CREATE_JS, R.drawable.ic_lotus_js,
+                    0xFFF59E0B, getString(R.string.LotusPluginCreateJs), null, null));
+            items.add(LotusSettingsUI.LotusActionCell.Factory.of(SUB_DOCS, R.drawable.msg_info,
+                    0xFF9163EB, getString(R.string.LotusPluginDocsTitle), null, null));
+            return;
+        }
+
         // STATE 2: Enabled + Installed Tab + 0 Plugins (clean unboxed centered empty state)
         if (activeTab == TAB_INSTALLED && allInstalled.isEmpty() && TextUtils.isEmpty(searchQuery)) {
             if (bottomCtaWrapper != null) {
@@ -482,9 +529,11 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
                 for (int i = 0; i < displayedInstalled.size(); i++) {
                     final PluginRecord rec = displayedInstalled.get(i);
                     String footer = null;
-                    if (rec.autoDisabledByCrash) {
+                    if (rec.autoDisabledByCrash && rec.lastError != null && rec.lastError.startsWith("Execution timeout exceeded")) {
+                        footer = getString(R.string.LotusPluginStartupTimeout);
+                    } else if (rec.autoDisabledByCrash) {
                         footer = "⚠ Crash-Guard · " + (rec.lastError != null ? rec.lastError : getString(R.string.LotusPluginStatusError));
-                    } else if (rec.enabled && !rec.loaded) {
+                    } else if (rec.enabled && !rec.loaded && !safeMode) {
                         footer = "⚠ " + (!TextUtils.isEmpty(rec.lastError) ? rec.lastError : getString(R.string.LotusPluginLoadError));
                     }
                     LotusPluginCell.Data cellData = new LotusPluginCell.Data(
@@ -492,7 +541,7 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
                             true,
                             rec.enabled,
                             rec.loaded,
-                            rec.autoDisabledByCrash || (rec.enabled && !rec.loaded),
+                            rec.autoDisabledByCrash || (rec.enabled && !rec.loaded && !safeMode),
                             footer,
                             null,
                             0,
@@ -556,6 +605,18 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
         if (getParentActivity() == null || rec == null) return;
         ItemOptions opts = ItemOptions.makeOptions(this, anchor);
         opts.add(R.drawable.msg_settings, getString(R.string.Settings), () -> presentFragment(new LotusPluginDetailActivity(rec.meta.id)));
+        if (!SharedSettings.lotusPluginsSafeMode.get() && (rec.enabled || rec.autoDisabledByCrash)) {
+            opts.add(R.drawable.msg_retry, getString(R.string.LotusPluginReload), () -> {
+                LotusPluginEngine engine = LotusPluginEngine.getInstance();
+                boolean ok = rec.enabled ? engine.reloadPlugin(rec.meta.id) : engine.setPluginEnabled(rec.meta.id, true);
+                if (ok) {
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, getString(R.string.LotusPluginReloaded)).show();
+                } else {
+                    BulletinFactory.of(this).createErrorBulletin(TextUtils.isEmpty(rec.lastError)
+                            ? getString(R.string.LotusPluginLoadError) : rec.lastError).show();
+                }
+            });
+        }
         opts.add(R.drawable.msg_edit, getString(R.string.LotusPluginEditCode), () -> {
             String src = LotusPluginEngine.getInstance().readPluginSource(rec.meta.id);
             if (!TextUtils.isEmpty(src)) {
@@ -592,6 +653,13 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
         LotusPluginEngine engine = LotusPluginEngine.getInstance();
+        switch (item.id) {
+            case SUB_IMPORT_FILE: openFilePicker(); return;
+            case SUB_IMPORT_CLIPBOARD: importFromClipboard(); return;
+            case SUB_CREATE_PY: openCodeEditor(LotusPluginCatalog.getBlankPythonStarterTemplate()); return;
+            case SUB_CREATE_JS: openCodeEditor(LotusPluginCatalog.getBlankStarterTemplate()); return;
+            case SUB_DOCS: presentFragment(new LotusPluginDocsActivity()); return;
+        }
         if (item.id == ID_SAFE_MODE_BANNER) {
             SharedSettings.lotusPluginsSafeMode.toggle();
             engine.onMasterToggleOrSafeModeChanged();
@@ -689,23 +757,36 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
         }
         if (uris.isEmpty()) return;
 
+        // File providers and plugin startup may block. Serialize imports away from the UI.
+        Context app = ctx.getApplicationContext();
+        LotusPluginEngine.getInstance().enqueueImport(() -> importFiles(app, uris));
+    }
+
+    private void importFiles(Context ctx, ArrayList<Uri> uris) {
         if (uris.size() == 1) {
             try {
                 Uri uri = uris.get(0);
                 String source = readUriUtf8(ctx, uri);
-                if (TextUtils.isEmpty(source)) {
-                    BulletinFactory.of(this).createErrorBulletin(getString(R.string.LotusPluginReadError)).show();
-                    return;
-                }
                 String displayName = queryDisplayName(ctx, uri);
                 File virtualFile = !TextUtils.isEmpty(displayName) ? new File(displayName) : null;
-                LotusPluginInstallSheet.showFromSource(this, source, virtualFile, () -> {
-                    activeTab = TAB_INSTALLED;
-                    refreshList();
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (getParentActivity() == null) return;
+                    if (TextUtils.isEmpty(source)) {
+                        BulletinFactory.of(this).createErrorBulletin(getString(R.string.LotusPluginReadError)).show();
+                        return;
+                    }
+                    LotusPluginInstallSheet.showFromSource(this, source, virtualFile, () -> {
+                        activeTab = TAB_INSTALLED;
+                        refreshList();
+                    });
                 });
-            } catch (Throwable t) {
-                FileLog.e(t);
-                BulletinFactory.of(this).createErrorBulletin(getString(R.string.LotusPluginReadError)).show();
+            } catch (Exception ex) {
+                FileLog.e(ex);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (getParentActivity() != null) {
+                        BulletinFactory.of(this).createErrorBulletin(getString(R.string.LotusPluginReadError)).show();
+                    }
+                });
             }
             return;
         }
@@ -731,7 +812,7 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
                     source = "__id__ = \"" + meta.id + "\"\n__name__ = \"" + meta.name + "\"\n" + source;
                 }
                 PluginRecord rec = engine.installOrUpdateFromSource(source, true);
-                if (rec.loaded) {
+                if (rec.loaded || (SharedSettings.lotusPluginsSafeMode.get() && rec.lastError == null)) {
                     installedCount++;
                     lastInstalledName = rec.meta.name;
                 } else {
@@ -743,16 +824,20 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
             }
         }
 
-        if (installedCount > 0) {
-            String msg = installedCount == 1 && lastInstalledName != null
-                    ? (getString(R.string.LotusPluginInstalledToast) + ": " + lastInstalledName)
-                    : (getString(R.string.LotusPluginInstalledToast) + " (" + installedCount + ")");
-            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, msg).show();
+        final String result = installedCount == 1 && lastInstalledName != null
+                ? getString(R.string.LotusPluginInstalledToast) + ": " + lastInstalledName
+                : getString(R.string.LotusPluginInstalledToast) + " (" + installedCount + "/" + uris.size() + ")";
+        final String error = lastError;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (getParentActivity() == null) return;
+            if (TextUtils.isEmpty(error)) {
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, result).show();
+            } else {
+                BulletinFactory.of(this).createErrorBulletin(result + "\n" + error).show();
+            }
             activeTab = TAB_INSTALLED;
             refreshList();
-        } else if (!TextUtils.isEmpty(lastError)) {
-            BulletinFactory.of(this).createErrorBulletin(lastError).show();
-        }
+        });
     }
 
     private static String readUriUtf8(Context ctx, Uri uri) throws Exception {
@@ -762,7 +847,8 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
             byte[] buf = new byte[4096];
             int n;
             int total = 0;
-            while ((n = is.read(buf)) != -1 && total < 512 * 1024) {
+            while ((n = is.read(buf)) != -1) {
+                if (total + n > 512 * 1024) return null;
                 out.write(buf, 0, n);
                 total += n;
             }
@@ -866,7 +952,7 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
             subtitleView = new TextView(context);
             subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             subtitleView.setText(getString(R.string.LotusPluginsMasterSubtitle));
-            subtitleView.setSingleLine(true);
+            subtitleView.setMaxLines(2);
             subtitleView.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -938,6 +1024,12 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
         private final TextView fileText;
 
         private int currentTab = TAB_INSTALLED;
+        private float indicator;
+        private android.animation.ValueAnimator indicatorAnimator;
+
+        private View tabAt(int tab) {
+            return tab == TAB_INSTALLED ? installedBtn : tab == TAB_GALLERY ? catalogBtn : fileBtn;
+        }
         private int installedCount = 0;
 
         SegmentedActionBarView(
@@ -952,7 +1044,20 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
             setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             setPadding(dp(14), dp(6), dp(14), dp(8));
 
-            barContainer = new LinearLayout(context);
+            barContainer = new LinearLayout(context) {
+                private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+                @Override protected void dispatchDraw(Canvas canvas) {
+                    int index = (int) indicator;
+                    View from = tabAt(index), to = tabAt(Math.min(TAB_FILE, index + 1));
+                    float t = indicator - index;
+                    float left = from.getLeft() + (to.getLeft() - from.getLeft()) * t;
+                    float right = from.getRight() + (to.getRight() - from.getRight()) * t;
+                    fill.setColor(LotusSettingsUI.resolveAccent(resourcesProvider));
+                    canvas.drawRoundRect(left, from.getTop(), right, from.getBottom(), dp(20), dp(20), fill);
+                    super.dispatchDraw(canvas);
+                }
+            };
             barContainer.setOrientation(LinearLayout.HORIZONTAL);
             barContainer.setGravity(Gravity.CENTER_VERTICAL);
             barContainer.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -1034,10 +1139,26 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
 
             barContainer.addView(fileBtn, new LinearLayout.LayoutParams(0, LayoutHelper.MATCH_PARENT, 0.96f));
 
+            for (View tab : new View[]{installedBtn, catalogBtn, fileBtn}) {
+                ScaleStateListAnimator.apply(tab, .05f, 1.4f);
+            }
             bind(TAB_INSTALLED, 0);
         }
 
         void bind(int tab, int count) {
+            if (currentTab != tab) {
+                if (indicatorAnimator != null) indicatorAnimator.cancel();
+                if (isShown()) {
+                    indicatorAnimator = android.animation.ValueAnimator.ofFloat(indicator, tab);
+                    indicatorAnimator.setDuration(310);
+                    indicatorAnimator.setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT);
+                    indicatorAnimator.addUpdateListener(anim -> {
+                        indicator = (float) anim.getAnimatedValue();
+                        barContainer.invalidate();
+                    });
+                    indicatorAnimator.start();
+                } else indicator = tab;
+            }
             currentTab = tab;
             installedCount = count;
             updateColors();
@@ -1063,7 +1184,7 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
             boolean isInst = currentTab == TAB_INSTALLED;
             boolean isCat = currentTab == TAB_GALLERY;
 
-            installedBtn.setBackground(isInst ? makeActivePill(accent) : null);
+            installedBtn.setSelected(isInst);
             installedIcon.setColorFilter(new PorterDuffColorFilter(isInst ? activeText : mutedText, PorterDuff.Mode.SRC_IN));
             installedText.setTextColor(isInst ? activeText : mutedText);
             installedCountBadge.setText(String.valueOf(installedCount));
@@ -1076,20 +1197,14 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
             installedCountBadge.setBackground(countBg);
             installedCountBadge.setTextColor(isInst ? activeText : mutedText);
 
-            catalogBtn.setBackground(isCat ? makeActivePill(accent) : null);
+            catalogBtn.setSelected(isCat);
             catalogIcon.setColorFilter(new PorterDuffColorFilter(isCat ? activeText : mutedText, PorterDuff.Mode.SRC_IN));
             catalogText.setTextColor(isCat ? activeText : mutedText);
 
-            fileBtn.setBackground(null);
-            fileIcon.setColorFilter(new PorterDuffColorFilter(mutedText, PorterDuff.Mode.SRC_IN));
-            fileText.setTextColor(mutedText);
-        }
-
-        private static GradientDrawable makeActivePill(int accent) {
-            GradientDrawable d = new GradientDrawable();
-            d.setCornerRadius(dp(19));
-            d.setColor(accent);
-            return d;
+            fileBtn.setSelected(currentTab == TAB_FILE);
+            int fileColor = currentTab == TAB_FILE ? activeText : mutedText;
+            fileIcon.setColorFilter(new PorterDuffColorFilter(fileColor, PorterDuff.Mode.SRC_IN));
+            fileText.setTextColor(fileColor);
         }
     }
 

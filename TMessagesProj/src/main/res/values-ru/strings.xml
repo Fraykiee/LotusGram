@@ -812,6 +812,8 @@
     <string name="LotusPluginsGallerySection">Галерея готовых плагинов (PY + JS)</string>
     <string name="LotusPluginInstalledBadge">Установлен</string>
     <string name="LotusPluginActiveBadge">Активен</string>
+    <string name="LotusPluginInstalling">Установка…</string>
+    <string name="LotusPluginStartupTimeout">Время запуска истекло. Попробуйте перезагрузить плагин.</string>
     <string name="LotusPluginInstall">Установить</string>
     <string name="LotusPluginUpdate">Обновить</string>
     <string name="LotusPluginInstalledToast">Плагин установлен</string>
