@@ -78,7 +78,7 @@ public class LotusIconPacksActivity extends UniversalFragment {
             boolean selected = p.id.equals(activeId);
             items.add(LotusSettingsUI.LotusActionCell.Factory.of(
                     ID_PACK_BASE + i,
-                    R.drawable.ic_lotus_iconpacks,
+                    R.drawable.ic_lotus_logo_round,
                     p.accentColor,
                     p.name,
                     p.description,

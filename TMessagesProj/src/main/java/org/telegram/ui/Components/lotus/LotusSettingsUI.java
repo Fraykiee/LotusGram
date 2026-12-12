@@ -493,8 +493,13 @@ public final class LotusSettingsUI {
                 boolean hasCustomArchiveIcon = iconMgr.hasCustomArchiveIcon(getContext(), item.iconResId);
                 iconBadge.setVisibility(VISIBLE);
                 iconBadge.setBackground(Theme.createRoundRectDrawable(dp(11), ColorUtils.setAlphaComponent(tint, 34)));
-                iconView.setImageDrawable(iconMgr.getDrawable(getContext(), item.iconResId));
-                if (hasCustomArchiveIcon) {
+                boolean brandLogo = item.iconResId == R.drawable.ic_lotus_logo_round;
+                if (brandLogo) {
+                    iconView.setImageResource(R.drawable.ic_lotus_logo_round);
+                } else {
+                    iconView.setImageDrawable(iconMgr.getDrawable(getContext(), item.iconResId));
+                }
+                if (brandLogo || hasCustomArchiveIcon) {
                     iconView.clearColorFilter();
                 } else {
                     iconView.setColorFilter(new PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN));
