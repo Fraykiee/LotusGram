@@ -201,9 +201,6 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
         searchIndex.add(new SearchEntry(getString(R.string.LotusWhisperApiKeyTitle), getString(R.string.LotusWhisperApiKeyInfo),
                 "whisper groq расшифровка голосовых кружков без премиум stt",
                 R.drawable.ic_lotus_whisper, 0xFF42A5F5, ID_WHISPER_KEY));
-        searchIndex.add(new SearchEntry(getString(R.string.LotusRoundEffectTitle), getString(R.string.LotusRoundEffectInfo),
-                "эффекты кружки фильтры нуар сепия иней неон виньетка round video",
-                R.drawable.ic_lotus_round_fx, 0, ID_CAMERA));
         searchIndex.add(new SearchEntry(getString(R.string.LotusCustomizationTitle), getString(R.string.LotusHubCustomDesc),
                 "appearance кастомизация monet amoled тема плеер стикеры пузыри аватар кружочки активности статус в сети",
                 R.drawable.ic_lotus_appearance, 0, ID_APPEARANCE));
@@ -362,7 +359,7 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
                 ID_CAMERA, R.drawable.ic_lotus_camera, 0xFF2EB88B,
                 getString(R.string.LotusCameraTitle),
                 getString(R.string.LotusHubCameraDesc),
-                SharedSettings.cameraEngine.get().name()));
+                SharedSettings.cameraEngine.get() == SharedSettings.CameraEngine.CAMERAX ? "CameraX" : "Camera2"));
         boolean proxyActive = org.telegram.utils.lotus.LotusWsProxyServer.getInstance().isRunning()
                 || org.telegram.messenger.SharedConfig.isProxyEnabled();
         items.add(LotusSettingsUI.LotusActionCell.Factory.of(

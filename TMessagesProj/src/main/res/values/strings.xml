@@ -12404,9 +12404,7 @@
     <string name="LotusCameraTitle">Camera &amp; Round Video</string>
     <string name="LotusCameraEngineSection">Capture Engine</string>
     <string name="LotusCameraEngine">Camera engine</string>
-    <string name="LotusCameraEngineInfo">Choose between Camera2 API, CameraX API, or legacy Camera1 API</string>
-    <string name="LotusSeamlessCameraSwitch">Seamless camera switch</string>
-    <string name="LotusSeamlessCameraSwitchInfo">Crossfade frame continuity when switching front and back cameras during round video recording</string>
+    <string name="LotusCameraEngineInfo">Choose a camera engine for video messages.</string>
     <string name="LotusRoundVideoBehavior">Round Video Behavior</string>
     <string name="LotusRoundStartRear">Start with main camera</string>
     <string name="LotusRoundStartRearInfo">Open round video recording with the rear main camera instead of front</string>
@@ -12490,15 +12488,6 @@
     <string name="LotusAutoBurnTitle">Auto-Burn Timer</string>
     <string name="LotusAutoBurnOff">Off</string>
     <string name="LotusAutoBurnActive">Auto-burn active: %1$s</string>
-    <string name="LotusRoundEffectTitle">Round Video Effect</string>
-    <string name="LotusRoundEffectInfo">Real-time GPU filter applied while recording round videos</string>
-    <string name="LotusRoundEffectNone">Normal</string>
-    <string name="LotusRoundEffectNoir">Noir B&amp;W</string>
-    <string name="LotusRoundEffectSepia">Vintage Sepia</string>
-    <string name="LotusRoundEffectFrost">Winter Frost</string>
-    <string name="LotusRoundEffectWarm">Warm Sunset</string>
-    <string name="LotusRoundEffectNeon">Cyber Neon</string>
-    <string name="LotusRoundEffectVignette">Cinema Vignette</string>
     <string name="LotusWsProxyTitle">TG WS Proxy (WSS)</string>
     <string name="LotusWsProxyInfo">Built-in local MTProto-over-WebSocket bridge (127.0.0.1:1443)</string>
     <string name="LotusWsProxyCustomHost">Custom WSS / Cloudflare Host</string>

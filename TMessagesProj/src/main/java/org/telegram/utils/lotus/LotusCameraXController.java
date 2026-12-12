@@ -42,7 +42,6 @@ public final class LotusCameraXController {
 
     public interface Callback {
         void onCameraOpened(boolean frontFacing, @NonNull Size boundSize, float maxZoomRatio, boolean torchAvailable);
-        void onSwitchCompleted(boolean frontFacing);
         void onError(@NonNull Exception e);
     }
 
@@ -59,11 +58,12 @@ public final class LotusCameraXController {
     private Surface targetSurface;
     private Size targetSize = new Size(720, 720);
     private int targetFps = 30;
-    private boolean frontFacing = true;
+    private volatile boolean frontFacing = true;
     private boolean torchEnabled;
     private volatile float zoomProgress;
     private float effectiveMaxZoomRatio = MAX_UI_ZOOM_RATIO;
-    private boolean released;
+    private volatile boolean released;
+    private volatile int bindingGeneration;
     private final Runnable applyZoomRunnable = () -> {
         Camera current = boundCamera;
         if (current != null && !released) {
@@ -179,6 +179,8 @@ public final class LotusCameraXController {
         if (released || cameraProvider == null || targetSurface == null) {
             return;
         }
+        final int generation = ++bindingGeneration;
+        final boolean selectedFront = frontFacing;
         try {
             cameraProvider.unbindAll();
 
@@ -205,7 +207,7 @@ public final class LotusCameraXController {
             Preview preview = previewBuilder.build();
             preview.setSurfaceProvider(cameraExecutor, request -> {
                 Surface surface = targetSurface;
-                if (released || surface == null || !surface.isValid()) {
+                if (released || generation != bindingGeneration || surface == null || !surface.isValid()) {
                     request.willNotProvideSurface();
                     return;
                 }
@@ -214,6 +216,7 @@ public final class LotusCameraXController {
                     // Surface lifetime managed by RoundVideoGlProcessor
                 });
                 AndroidUtilities.runOnUIThread(() -> {
+                    if (released || generation != bindingGeneration || selectedFront != frontFacing) return;
                     Camera cam = boundCamera;
                     float maxZoom = MAX_UI_ZOOM_RATIO;
                     boolean hasFlash = false;
@@ -227,12 +230,11 @@ public final class LotusCameraXController {
                         effectiveMaxZoomRatio = maxZoom;
                         applyZoomRatio(cam);
                     }
-                    callback.onCameraOpened(frontFacing, res, maxZoom, hasFlash && !frontFacing);
-                    callback.onSwitchCompleted(frontFacing);
+                    callback.onCameraOpened(selectedFront, res, maxZoom, hasFlash && !selectedFront);
                 });
             });
 
-            CameraSelector cameraSelector = frontFacing
+            CameraSelector cameraSelector = selectedFront
                     ? CameraSelector.DEFAULT_FRONT_CAMERA
                     : CameraSelector.DEFAULT_BACK_CAMERA;
 

@@ -581,9 +581,7 @@
     <string name="LotusCameraTitle">Камера и кружки</string>
     <string name="LotusCameraEngineSection">Движок камеры</string>
     <string name="LotusCameraEngine">API камеры</string>
-    <string name="LotusCameraEngineInfo">Выбор между Camera2 API, CameraX API и классическим Camera1 API</string>
-    <string name="LotusSeamlessCameraSwitch">Бесшовное переключение камер</string>
-    <string name="LotusSeamlessCameraSwitchInfo">Плавный кроссфейд кадра при переключении фронтальной и основной камер во время записи кружка</string>
+    <string name="LotusCameraEngineInfo">Выберите движок камеры для записи кружков.</string>
     <string name="LotusRoundVideoBehavior">Поведение записи кружков</string>
     <string name="LotusRoundStartRear">Начинать с основной камеры</string>
     <string name="LotusRoundStartRearInfo">Открывать запись кружка с основной (задней) камеры вместо фронтальной</string>
@@ -667,15 +665,6 @@
     <string name="LotusAutoBurnTitle">Таймер самоудаления (Auto-Burn)</string>
     <string name="LotusAutoBurnOff">Выкл</string>
     <string name="LotusAutoBurnActive">Самоудаление включено: %1$s</string>
-    <string name="LotusRoundEffectTitle">Эффект в кружках</string>
-    <string name="LotusRoundEffectInfo">GPU-фильтр в реальном времени при записи видеосообщений</string>
-    <string name="LotusRoundEffectNone">Обычный</string>
-    <string name="LotusRoundEffectNoir">Нуар Ч/Б</string>
-    <string name="LotusRoundEffectSepia">Сепия / Винтаж</string>
-    <string name="LotusRoundEffectFrost">Зимний иней</string>
-    <string name="LotusRoundEffectWarm">Тёплый закат</string>
-    <string name="LotusRoundEffectNeon">Кибер-неон</string>
-    <string name="LotusRoundEffectVignette">Кино-виньетка</string>
     <string name="LotusWsProxyTitle">TG WS Proxy (WSS)</string>
     <string name="LotusWsProxyInfo">Встроенный локальный мост MTProto через WebSocket (127.0.0.1:1443)</string>
     <string name="LotusWsProxyCustomHost">Свой WSS / Cloudflare хост</string>

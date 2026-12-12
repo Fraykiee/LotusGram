@@ -71,7 +71,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
     private static final int SWITCH_PREVIEW_BITMAP_SIZE = 180;
     private static final long UI_FRAME_FALLBACK_DELAY_NS = 70_000_000L;
     private static final long CAMERA_FLIP_MINIMUM_DURATION_MS = 220L;
-    private static final long SEAMLESS_CAMERA_FLIP_DURATION_MS = 120L;
+    private static final long CAMERA_SWITCH_TIMEOUT_MS = 2500L;
 
     private final Delegate delegate;
     private final Theme.ResourcesProvider resourcesProvider;
@@ -145,11 +145,8 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
     private RoundVideoSession.CameraFacing targetFlipFacing;
     private final Runnable cameraFlipTimeoutRunnable = () -> {
         if (!cameraFlipInProgress) return;
-        cameraFlipSessionReady = true;
-        cameraFlipFirstFrameReady = true;
-        cameraFlipAnimationCompleted = true;
-        hideCameraSwitchPlaceholder(true);
-        maybeFinishCameraFlip();
+        cancelCameraFlipAnimation();
+        updateButtons();
     };
     private Bitmap lastBitmap;
     private long lastVisibleDurationMs;
@@ -294,7 +291,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
         FlashViews.ImageViewInvertable lotusEffectsButton = new FlashViews.ImageViewInvertable(context);
         lotusEffectsButton.setScaleType(ImageView.ScaleType.CENTER);
         lotusEffectsButton.setImageResource(R.drawable.msg_emoji_activities);
-        lotusEffectsButton.setContentDescription(LocaleController.getString(R.string.LotusRoundEffectTitle));
+        lotusEffectsButton.setContentDescription("Effects");
         buttonsLayout.addView(lotusEffectsButton, LayoutHelper.createLinear(44, 44));
 
         // Live burst preview overlay inside camera circle
@@ -1108,6 +1105,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
                 @NonNull RoundVideoSession.CameraCapabilities cameraCapabilities
         ) {
             capabilities = cameraCapabilities;
+            updateZoomPresetSelection();
             if (cameraCapabilities.getActiveFacing() != null) {
                 SharedSettings.roundVideoLastCamera.set(cameraCapabilities.getActiveFacing());
             }
@@ -1116,7 +1114,9 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
 
         @Override
         public void onCameraSwitchStarted(@NonNull RoundVideoSession.CameraFacing facing) {
+            if (zoomResetAnimator != null) zoomResetAnimator.cancel();
             zoomProgress = 0f;
+            updateZoomBadgeText(1f);
             setZoomRulerExpanded(false, false);
             updateZoomPresetSelection();
             startCameraFlipAnimation(facing);
@@ -1124,6 +1124,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
 
         @Override
         public void onCameraSwitchCompleted(@NonNull RoundVideoSession.CameraFacing facing) {
+            if (!cameraFlipInProgress || facing != targetFlipFacing) return;
             cameraFlipSessionReady = true;
             FileLog.d("RoundVideo camera flip session ready: facing=" + facing
                     + ", elapsedMs=" + getCameraFlipElapsedMs());
@@ -1333,14 +1334,12 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
                 || !stateInfo.canControlCamera()) {
             return;
         }
-        RoundVideoSession.CameraFacing current = (cameraFlipInProgress && targetFlipFacing != null)
-                ? targetFlipFacing
-                : capabilities.getRequestedFacing();
+        if (cameraFlipInProgress || stateInfo.isCameraSwitching()) return;
+        RoundVideoSession.CameraFacing current = capabilities.getRequestedFacing();
         RoundVideoSession.CameraFacing facing =
                 current == RoundVideoSession.CameraFacing.FRONT
                         ? RoundVideoSession.CameraFacing.BACK
                         : RoundVideoSession.CameraFacing.FRONT;
-        targetFlipFacing = facing;
         if (session.setCameraFacing(facing)) {
             switchCameraDrawable.setCurrentFrame(0);
             switchCameraDrawable.start();
@@ -1382,6 +1381,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
     private void updateButtons() {
         boolean cameraControls = stateInfo != null
                 && stateInfo.canControlCamera();
+        cameraControls = cameraControls && !stateInfo.isCameraSwitching() && !cameraFlipInProgress;
         switchCameraButton.setEnabled(cameraControls);
         flashButton.setEnabled(cameraControls
                 && capabilities != null
@@ -1651,7 +1651,7 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
     }
 
     private void animateToZoomPreset(float targetMultiplier) {
-        if (session == null) return;
+        if (session == null || cameraFlipInProgress || stateInfo == null || !stateInfo.canControlCamera()) return;
         float maxZoomRatio = capabilities == null ? 5f : Math.max(1f, capabilities.getMaximumZoomRatio());
         float clampedTarget = Math.min(targetMultiplier, maxZoomRatio);
         float targetProgress = maxZoomRatio <= 1f ? 0f : clamp((clampedTarget - 1f) / (maxZoomRatio - 1f), 0f, 1f);
@@ -1755,12 +1755,15 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
         for (int i = 0; i < zoomPresetViews.length; i++) {
             TextView tv = zoomPresetViews[i];
             if (tv == null) continue;
-            int mult = (int) zoomPresetMultipliers[i];
+            float mult = Math.min(maxZoomRatio, zoomPresetMultipliers[i]);
+            boolean available = i == 0 || maxZoomRatio > zoomPresetMultipliers[i - 1];
+            tv.setEnabled(available);
+            tv.setAlpha(available ? 1f : .35f);
             boolean selected = (i == bestIndex);
             if (selected) {
                 tv.setText(formatZoomLabel(currentRatio));
             } else {
-                tv.setText(String.valueOf(mult));
+                tv.setText(available ? formatZoomLabel(mult) : "—");
             }
             tv.setBackground(null);
             if (indexChanged && selected && zoomPresetsLayout.isAttachedToWindow()) {
@@ -1875,20 +1878,18 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
             cameraFlipAnimator.cancel();
             cameraFlipAnimator = null;
         }
-        boolean seamless = SharedSettings.seamlessCameraSwitch.get();
-        long flipDuration = seamless ? SEAMLESS_CAMERA_FLIP_DURATION_MS : CAMERA_FLIP_MINIMUM_DURATION_MS;
+        long flipDuration = CAMERA_FLIP_MINIMUM_DURATION_MS;
         cameraFlipInProgress = true;
         cameraFlipSessionReady = false;
-        cameraFlipFirstFrameReady = seamless;
+        cameraFlipFirstFrameReady = false;
         cameraFlipAnimationCompleted = false;
         cameraFlipStartedRealtimeMs = SystemClock.elapsedRealtime();
-        if (seamless) {
-            hideCameraSwitchPlaceholder(false);
-        } else {
-            showCameraSwitchPlaceholder();
-        }
+        targetFlipFacing = facing;
         previewContainer.animate().cancel();
         previewContainer.setRotationY(0f);
+        AndroidUtilities.cancelRunOnUIThread(cameraFlipTimeoutRunnable);
+        AndroidUtilities.runOnUIThread(cameraFlipTimeoutRunnable, CAMERA_SWITCH_TIMEOUT_MS);
+        showCameraSwitchPlaceholder();
         previewContainer.setCameraDistance(previewContainer.getMeasuredHeight() * 8f);
         int generation = cameraFlipGeneration;
         cameraFlipAnimator = ValueAnimator.ofFloat(0f, 1f);
@@ -1913,8 +1914,6 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
             }
         });
         cameraFlipAnimator.start();
-        AndroidUtilities.cancelRunOnUIThread(cameraFlipTimeoutRunnable);
-        AndroidUtilities.runOnUIThread(cameraFlipTimeoutRunnable, Math.max(260L, flipDuration + 160L));
         FileLog.d("RoundVideo camera flip started: facing=" + facing
                 + ", minimumDurationMs=" + flipDuration);
         updateButtons();
@@ -1966,11 +1965,8 @@ public final class InstantCameraView2 extends InstantCameraViewBase {
         switchPlaceholderVisible = false;
         textureOverlayView.animate().cancel();
         if (animated) {
-            textureOverlayView.animate()
-                    .alpha(0f)
-                    .setDuration(120L)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
+            textureOverlayView.animate().alpha(0f).setDuration(120L)
+                    .setInterpolator(new DecelerateInterpolator()).start();
         } else {
             textureOverlayView.setAlpha(0f);
         }

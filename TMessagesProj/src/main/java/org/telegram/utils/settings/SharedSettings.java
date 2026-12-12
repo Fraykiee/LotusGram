@@ -96,10 +96,6 @@ public final class SharedSettings {
     public static final BooleanSetting hideNewsTab =
         BooleanSetting.of("lotus_hide_news_tab", false);
 
-    // Round video real-time GL effect: 0=None, 1=Noir, 2=Sepia, 3=Frost, 4=Warm, 5=Neon, 6=Vignette
-    public static final IntSetting lotusRoundVideoEffect =
-        IntSetting.of("lotus_round_video_effect", 0);
-
     // Built-in TG WS Proxy (MTProto over WSS)
     public static final BooleanSetting lotusWsProxyEnabled =
         BooleanSetting.of("lotus_ws_proxy_enabled", false);
@@ -328,8 +324,6 @@ public final class SharedSettings {
     public static final EnumSetting<CameraEngine> cameraEngine =
         EnumSetting.of("lotus_camera_engine", CameraEngine.CAMERA2);
 
-    public static final BooleanSetting seamlessCameraSwitch =
-        BooleanSetting.of("lotus_seamless_camera_switch", true);
 
     public static final BooleanSetting roundVideoZoomPresets =
         BooleanSetting.of("lotus_round_zoom_presets", true);

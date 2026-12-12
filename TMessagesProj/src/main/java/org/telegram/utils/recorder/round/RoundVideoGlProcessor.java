@@ -302,6 +302,7 @@ final class RoundVideoGlProcessor {
         currentHandler.post(() -> {
             if (!dualInputEnabled) return;
             secondaryInputActive = secondary;
+            if (firstSelectedFrameListener != null && switchState != SWITCH_NONE) newCameraSessionReady = true;
             inputSize = secondary ? secondaryInputSize : primaryInputSize;
             sourceCropSize = secondary
                     ? secondarySourceCropSize
@@ -330,7 +331,8 @@ final class RoundVideoGlProcessor {
             if (!started || switchState != SWITCH_NONE || !hasCameraFrame) {
                 return;
             }
-            overlayRenderer.captureSwitchFrame(textureId, textureMatrix, false);
+            overlayRenderer.captureSwitchFrame(secondaryInputActive ? secondaryTextureId : textureId,
+                    secondaryInputActive ? secondaryTextureMatrix : textureMatrix, false);
             hasNewCameraFrame = false;
             newCameraSessionReady = false;
             switchOldBlurRadiusPx = 0f;

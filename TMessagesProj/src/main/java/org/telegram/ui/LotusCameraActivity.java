@@ -24,7 +24,6 @@ import java.util.ArrayList;
 public class LotusCameraActivity extends UniversalFragment {
 
     private static final int ID_CAMERA_ENGINE = 1;
-    private static final int ID_SEAMLESS_SWITCH = 2;
     private static final int ID_STABILIZATION = 3;
     private static final int ID_MIRROR_FRONT = 4;
     private static final int ID_ZOOM_PRESETS = 5;
@@ -36,7 +35,6 @@ public class LotusCameraActivity extends UniversalFragment {
     private static final int ID_START_REAR = 11;
     private static final int ID_STATIC_ZOOM = 12;
     private static final int ID_ASK_CAMERA = 13;
-    private static final int ID_ROUND_EFFECT = 14;
 
     private static final int[] BITRATE_VALUES = { 800_000, 1_200_000, 2_000_000, 3_000_000 };
     private static final String[] BITRATE_LABELS = { "0.8 Mbps", "1.2 Mbps", "2.0 Mbps", "3.0 Mbps" };
@@ -74,26 +72,18 @@ public class LotusCameraActivity extends UniversalFragment {
     @Override
     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         items.add(UItem.asHeader(getString(R.string.LotusCameraEngineSection)));
-        String[] engineLabels = { "Camera2", "CameraX", "Camera1" };
+        String[] engineLabels = { "Camera2", "CameraX" };
         items.add(LotusSettingsUI.LotusSegmentedCell.Factory.of(
                 ID_CAMERA_ENGINE,
                 getString(R.string.LotusCameraEngine),
                 getString(R.string.LotusCameraEngineInfo),
                 engineLabels,
-                SharedSettings.cameraEngine.get().ordinal(),
+                SharedSettings.cameraEngine.get() == SharedSettings.CameraEngine.CAMERAX ? 1 : 0,
                 idx -> {
-                    SharedSettings.CameraEngine[] vals = SharedSettings.CameraEngine.values();
-                    if (idx >= 0 && idx < vals.length) {
-                        SharedSettings.cameraEngine.set(vals[idx]);
-                        SharedSettings.roundVideoCamera2Enabled.set(vals[idx] != SharedSettings.CameraEngine.CAMERA1);
-                    }
+                    SharedSettings.cameraEngine.set(idx == 1
+                            ? SharedSettings.CameraEngine.CAMERAX : SharedSettings.CameraEngine.CAMERA2);
+                    SharedSettings.roundVideoCamera2Enabled.set(true);
                 }));
-
-        items.add(LotusSettingsUI.LotusToggleCell.Factory.of(
-                ID_SEAMLESS_SWITCH, R.drawable.ic_lotus_camera, 0xFF2EB88B,
-                getString(R.string.LotusSeamlessCameraSwitch),
-                getString(R.string.LotusSeamlessCameraSwitchInfo),
-                SharedSettings.seamlessCameraSwitch.get()));
 
         items.add(UItem.asHeader(getString(R.string.LotusRoundVideoBehavior)));
         items.add(LotusSettingsUI.LotusToggleCell.Factory.of(
@@ -101,11 +91,6 @@ public class LotusCameraActivity extends UniversalFragment {
                 getString(R.string.LotusRoundAskCamera),
                 getString(R.string.LotusRoundAskCameraInfo),
                 SharedSettings.roundVideoAskCameraBeforeRecord.get()));
-        items.add(LotusSettingsUI.LotusActionCell.Factory.of(
-                ID_ROUND_EFFECT, R.drawable.ic_lotus_round_fx, 0,
-                getString(R.string.LotusRoundEffectTitle),
-                getString(R.string.LotusRoundEffectInfo),
-                getRoundEffectLabel(SharedSettings.lotusRoundVideoEffect.get())));
         items.add(LotusSettingsUI.LotusToggleCell.Factory.of(
                 ID_START_REAR, R.drawable.ic_lotus_camera, 0xFF2EB88B,
                 getString(R.string.LotusRoundStartRear),
@@ -208,36 +193,9 @@ public class LotusCameraActivity extends UniversalFragment {
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
         switch (item.id) {
-            case ID_SEAMLESS_SWITCH:
-                SharedSettings.seamlessCameraSwitch.toggle();
-                break;
             case ID_ASK_CAMERA:
                 SharedSettings.roundVideoAskCameraBeforeRecord.toggle();
                 break;
-            case ID_ROUND_EFFECT: {
-                CharSequence[] labels = {
-                        getString(R.string.LotusRoundEffectNone),
-                        getString(R.string.LotusRoundEffectNoir),
-                        getString(R.string.LotusRoundEffectSepia),
-                        getString(R.string.LotusRoundEffectFrost),
-                        getString(R.string.LotusRoundEffectWarm),
-                        getString(R.string.LotusRoundEffectNeon),
-                        getString(R.string.LotusRoundEffectVignette)
-                };
-                LotusSettingsActivity.showRadioChoiceDialog(
-                        this,
-                        getString(R.string.LotusRoundEffectTitle),
-                        labels,
-                        Math.max(0, Math.min(labels.length - 1, SharedSettings.lotusRoundVideoEffect.get())),
-                        idx -> {
-                            SharedSettings.lotusRoundVideoEffect.set(idx);
-                            if (listView != null && listView.adapter != null) {
-                                listView.adapter.update(true);
-                            }
-                        }
-                );
-                return;
-            }
             case ID_START_REAR:
                 SharedSettings.roundVideoStartRear.toggle();
                 break;
@@ -263,18 +221,6 @@ public class LotusCameraActivity extends UniversalFragment {
                 return;
         }
         listView.adapter.update(true);
-    }
-
-    private String getRoundEffectLabel(int idx) {
-        switch (idx) {
-            case 1: return getString(R.string.LotusRoundEffectNoir);
-            case 2: return getString(R.string.LotusRoundEffectSepia);
-            case 3: return getString(R.string.LotusRoundEffectFrost);
-            case 4: return getString(R.string.LotusRoundEffectWarm);
-            case 5: return getString(R.string.LotusRoundEffectNeon);
-            case 6: return getString(R.string.LotusRoundEffectVignette);
-            default: return getString(R.string.LotusRoundEffectNone);
-        }
     }
 
     @Override

@@ -301,6 +301,12 @@ final class RoundVideoCameraController {
 
     private final Runnable firstFrameTimeoutRunnable = this::onFirstFrameTimeout;
 
+    private final Runnable standbySwitchTimeout = () -> {
+        if (!active || stopping || !dualActiveMode || !switchingCamera || pendingWarmSwitchFacing == null) return;
+        warmOpenRequest = null;
+        fallbackFromDualMode("standby session did not become ready", null, true);
+    };
+
     /**
      * Some HALs (OnePlus) occasionally stream only the standby camera of a concurrent pair, so
      * the active one never delivers a frame and the recording cannot start. The camera is then
@@ -737,6 +743,7 @@ final class RoundVideoCameraController {
                             if (glProcessor != null) {
                                 glProcessor.setFrontCameraActive(frontFacing);
                                 glProcessor.updateInputConfiguration(boundSize, sourceCropSize, true);
+                                glProcessor.onCameraSessionConfigured();
                             }
                             boolean wasSwitch = notifySwitchCompletion;
                             notifySwitchCompletion = false;
@@ -760,22 +767,6 @@ final class RoundVideoCameraController {
                     }
 
                     @Override
-                    public void onSwitchCompleted(boolean frontFacing) {
-                        postToCameraThread(() -> {
-                            activeFacing = frontFacing
-                                    ? RoundVideoSession.CameraFacing.FRONT
-                                    : RoundVideoSession.CameraFacing.BACK;
-                            if (glProcessor != null) {
-                                glProcessor.setFrontCameraActive(frontFacing);
-                            }
-                            if (awaitingSwitchPreviewFrame) {
-                                awaitingSwitchPreviewFrame = false;
-                                callback.onCameraSwitchFirstFrame();
-                            }
-                        });
-                    }
-
-                    @Override
                     public void onError(@NonNull Exception e) {
                         postToCameraThread(() -> {
                             cameraXOpening = false;
@@ -785,9 +776,6 @@ final class RoundVideoCameraController {
                 });
                 cameraXController.start(recordingSurface, recordingSize, activeFrameRate.getValue(), requestedFacing == RoundVideoSession.CameraFacing.FRONT);
                 return;
-            }
-            if (cameraDevice == null && recorder == null) {
-                prepareDualActiveSupport();
             }
             SurfaceTexture previewTexture = previewView.getSurfaceTexture();
             if (previewTexture == null) return;
@@ -944,6 +932,7 @@ final class RoundVideoCameraController {
                 glProcessor.beginCameraSwitch(activeFacing, facing);
                 glProcessor.setFrontCameraActive(facing == RoundVideoSession.CameraFacing.FRONT);
             }
+            cameraSwitchStartedNs = SystemClock.elapsedRealtimeNanos();
             cameraXController.switchFacing(facing == RoundVideoSession.CameraFacing.FRONT);
             return;
         }
@@ -961,10 +950,11 @@ final class RoundVideoCameraController {
         }
         if (dualActiveMode) {
             pendingWarmSwitchFacing = facing;
+            cameraHandler.removeCallbacks(standbySwitchTimeout);
+            cameraHandler.postDelayed(standbySwitchTimeout, 900L);
             diagnostics.log("camera switch path: waiting for DUAL_ACTIVE standby session");
             return;
         }
-        if (glProcessor != null) glProcessor.beginCameraSwitch(activeFacing, facing);
         continueSequentialSwitch();
     }
 
@@ -1007,6 +997,7 @@ final class RoundVideoCameraController {
         recordingSurface = secondaryRecordingSurface;
         secondaryRecordingSurface = previousSurface;
 
+        RoundVideoSession.CameraFacing previousFacing = activeFacing;
         CameraSelection previousSelection = selectionForFacing(activeFacing);
         CameraSelection targetSelection = warmCameraSelection;
         warmCameraSelection = previousSelection;
@@ -1051,6 +1042,9 @@ final class RoundVideoCameraController {
         activeInputSecondary = !activeInputSecondary;
         long switchStartedNs = cameraSwitchStartedNs;
         RoundVideoSession.CameraFacing switchedFacing = facing;
+        // Both inputs are already producing frames. Capture the old input before
+        // selecting the new one on the same GL queue.
+        glProcessor.beginCameraSwitch(previousFacing, facing);
         glProcessor.setSecondaryInputActive(activeInputSecondary, () -> previewView.post(() -> {
             if (!active || activeFacing != switchedFacing) return;
             diagnostics.log("camera switch first preview frame: path=DUAL_ACTIVE"
@@ -1096,6 +1090,7 @@ final class RoundVideoCameraController {
             return;
         }
         pendingWarmSwitchFacing = null;
+        cameraHandler.removeCallbacks(standbySwitchTimeout);
         if (!switchDualActiveCamera(pending)) {
             switchingCamera = false;
             switchCameraIfNeeded(pending);
@@ -1103,6 +1098,8 @@ final class RoundVideoCameraController {
     }
 
     private void continueSequentialSwitch() {
+        cameraHandler.removeCallbacks(standbySwitchTimeout);
+        if (glProcessor != null) glProcessor.beginCameraSwitch(activeFacing, requestedFacing);
         pendingWarmSwitchFacing = null;
         diagnostics.log("camera switch path: sequential"
                 + (dualPairSupported
@@ -2283,93 +2280,6 @@ final class RoundVideoCameraController {
         resetCaptureFpsMeasurement();
     }
 
-    private void prepareDualActiveSupport() {
-        if (dualDisabled || !SharedSettings.seamlessCameraSwitch.get()) {
-            dualActiveMode = false;
-            return;
-        }
-        if (dualPairSupported) {
-            dualActiveMode = true;
-            return;
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            dualDisabled = true;
-            diagnostics.log("camera dual-active capability: supported=false, reason=API<30");
-            return;
-        }
-        if (isSamsungExynos()) {
-            dualDisabled = true;
-            diagnostics.log("camera dual-active capability: supported=false, reason=Samsung Exynos");
-            return;
-        }
-        CameraSelection initial = captureSelection();
-        RoundVideoSession.CameraFacing otherFacing = initial.facing
-                == RoundVideoSession.CameraFacing.FRONT
-                ? RoundVideoSession.CameraFacing.BACK
-                : RoundVideoSession.CameraFacing.FRONT;
-        try {
-            selectCameraAndSizes(otherFacing);
-            CameraSelection other = captureSelection();
-            dualPairSupported = isConcurrentPair(initial.id, other.id);
-            if (dualPairSupported && !isDualConfigurationCompatible(initial, other)) {
-                dualPairSupported = false;
-                diagnostics.log("camera dual-active capability rejected: incompatible frame rate, "
-                        + "first=" + initial.recordingSize + "/" + initial.sourceCropSize
-                        + ", second=" + other.recordingSize + "/" + other.sourceCropSize
-                        + ", firstFps=" + initial.frameRate.getValue()
-                        + ", secondFps=" + other.frameRate.getValue());
-            }
-            if (!dualPairSupported) dualDisabled = true;
-            dualActiveMode = dualPairSupported;
-            diagnostics.log("camera dual-active capability: supported="
-                    + dualPairSupported
-                    + ", pair=" + initial.id + "+" + other.id
-                    + (dualPairSupported ? "" : ", reason=pair not advertised"));
-        } catch (Exception e) {
-            dualDisabled = true;
-            diagnostics.log("camera dual-active capability unavailable: " + e);
-        } finally {
-            applySelection(initial);
-        }
-    }
-
-    /**
-     * The Exynos ISP driver (fimc_is) panics the kernel when a logical rear camera switches
-     * physical sensors after the concurrent front camera was closed (bug 68614).
-     */
-    private static boolean isSamsungExynos() {
-        if (!"samsung".equalsIgnoreCase(Build.MANUFACTURER)) return false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return "Samsung".equalsIgnoreCase(Build.SOC_MANUFACTURER);
-        }
-        String hardware = Build.HARDWARE == null ? "" : Build.HARDWARE.toLowerCase(Locale.US);
-        return hardware.contains("exynos") || hardware.startsWith("s5e")
-                || hardware.startsWith("universal");
-    }
-
-    /**
-     * Concurrent streaming is only guaranteed at regular frame rates: the Pixel 11 HAL fails
-     * both devices with CAMERA_DEVICE or hangs the camera service when the pair streams at
-     * 60 fps (bug 68725).
-     */
-    private static boolean isDualConfigurationCompatible(
-            @NonNull CameraSelection first,
-            @NonNull CameraSelection second
-    ) {
-        return first.frameRate == second.frameRate
-                && first.frameRate != RoundVideoSession.FrameRate.FPS_60;
-    }
-
-    private boolean isConcurrentPair(@NonNull String first, @NonNull String second)
-            throws CameraAccessException {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
-        Set<Set<String>> concurrentSets = cameraManager.getConcurrentCameraIds();
-        for (Set<String> ids : concurrentSets) {
-            if (ids.contains(first) && ids.contains(second)) return true;
-        }
-        return false;
-    }
-
     private void resolveSessionFrameRatePolicy() throws CameraAccessException {
         if (frameRatePolicyResolved) return;
         frameRatePolicyResolved = true;
@@ -2751,7 +2661,10 @@ final class RoundVideoCameraController {
     private void closeCameraAndSurfaces() {
         cancelCommonStartWait();
         Handler handler = cameraHandler;
-        if (handler != null) handler.removeCallbacks(firstFrameTimeoutRunnable);
+        if (handler != null) {
+            handler.removeCallbacks(firstFrameTimeoutRunnable);
+            handler.removeCallbacks(standbySwitchTimeout);
+        }
         switchingCamera = false;
         afterClose = AfterClose.NONE;
         // Opens still in flight are superseded: their devices are closed when they arrive.
