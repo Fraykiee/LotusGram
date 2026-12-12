@@ -3823,6 +3823,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 super.onSizeChanged(w, h, oldw, oldh);
                 Blur3Utils.checkBitmapSourceMatrixScale(scrimBlur3SourceBitmap, fragmentView);
                 scrimBlur3Factory.invalidateAllLinkedViews();
+                if (w != oldw && w > 0) {
+                    invalidateIsInLandscapeMode();
+                    if (listView != null && !openAnimationInProgress && !transitionAnimationInProress) {
+                        needLayout(false);
+                    }
+                }
             }
 
             @Override
@@ -4668,10 +4674,26 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 return result;
             }
 
+            private int lastLayoutWidth;
+
             @Override
             protected void onLayout(boolean changed, int l, int t, int r, int b) {
                 super.onLayout(changed, l, t, r, b);
                 updateBottomButtonY();
+                int newWidth = r - l;
+                if (newWidth > 0 && newWidth != lastLayoutWidth) {
+                    lastLayoutWidth = newWidth;
+                    if (!openAnimationInProgress && !transitionAnimationInProress) {
+                        invalidateIsInLandscapeMode();
+                        needLayout(false);
+                        post(() -> {
+                            if (listView != null && !openAnimationInProgress && !transitionAnimationInProress) {
+                                invalidateIsInLandscapeMode();
+                                needLayout(false);
+                            }
+                        });
+                    }
+                }
             }
         };
         listView.setLegacySections(false);
@@ -9942,7 +9964,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private void updateTextLayoutBasedOnTranslation() {
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) nameTextView.getLayoutParams();
         int old = params.width;
-        int viewWidth = AndroidUtilities.isTablet() ? AndroidUtilities.dp(490) : AndroidUtilities.displaySize.x;
+        int viewWidth = AndroidUtilities.isTablet() ? AndroidUtilities.dp(490)
+                : (listView != null && listView.getMeasuredWidth() > 0 ? listView.getMeasuredWidth() : AndroidUtilities.displaySize.x);
         float x = params.leftMargin + nameTextView.getTranslationX();
         params.width = Math.min(params.width,(int) ((viewWidth - AndroidUtilities.dp(18f)) / nameTextView.getScaleX() - x));
         if (params.width != old) {
@@ -9962,7 +9985,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             maxScale = 1.12f;
         }
 
-        int viewWidth = AndroidUtilities.isTablet() ? AndroidUtilities.dp(490) : AndroidUtilities.displaySize.x;
+        int viewWidth = AndroidUtilities.isTablet() ? AndroidUtilities.dp(490)
+                : (listView != null && listView.getMeasuredWidth() > 0 ? listView.getMeasuredWidth() : AndroidUtilities.displaySize.x);
         // centered between the buttons of the header, as the title of a simple header
         final float pillWidth = simpleActionBar != null ? simpleActionBar.createMenu().getTargetPillWidth() : dp(46);
         final int titleSide = (int) Math.max(dp(64), pillWidth + dp(6 + 12));
@@ -10018,7 +10042,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             sharedMediaLayout.onConfigurationChanged(newConfig);
         }
         invalidateIsInLandscapeMode();
-        if (isInLandscapeMode && isPulledDown) {
+        if (isInLandscapeMode && isPulledDown && layoutManager != null && listView != null) {
             final View view = layoutManager.findViewByPosition(0);
             if (view != null) {
                 listView.scrollBy(0, view.getTop() - getHeaderExtraHeight());
@@ -10028,6 +10052,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     }
 
     private void invalidateIsInLandscapeMode() {
+        if (getParentActivity() == null) {
+            return;
+        }
         final Point size = new Point();
         final Display display = getParentActivity().getWindowManager().getDefaultDisplay();
         display.getSize(size);

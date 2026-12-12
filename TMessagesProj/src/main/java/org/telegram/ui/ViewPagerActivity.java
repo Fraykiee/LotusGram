@@ -3,6 +3,7 @@ package org.telegram.ui;
 import static org.telegram.messenger.AndroidUtilities.dpf2;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Path;
 import android.util.SparseArray;
@@ -382,6 +383,17 @@ public abstract class ViewPagerActivity extends BaseFragment {
             state.fragment.setParentLayout(null);
         }
         fragmentsArr.remove(position);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        for (int a = 0, N = fragmentsArr.size(); a < N; a++) {
+            final FragmentState state = fragmentsArr.valueAt(a);
+            if (state != null && state.onCreateCalled && state.fragment.getFragmentView() != null) {
+                state.fragment.onConfigurationChanged(newConfig);
+            }
+        }
     }
 
     @Override
