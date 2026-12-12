@@ -430,7 +430,7 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
                 showAtmospherePicker();
                 break;
             case ID_CUSTOM_FONT:
-                showCustomFontPicker();
+                showCustomFontPicker(this);
                 break;
             case ID_BYPASS_NOFORWARDS:
                 SharedSettings.lotusBypassNoForwards.toggle();
@@ -522,15 +522,8 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
                 });
     }
 
-    private String getCustomFontLabel(String key) {
-        if ("system".equals(key)) return getString(R.string.LotusFontSystem);
-        if ("mono".equals(key)) return getString(R.string.LotusFontMono);
-        if ("serif".equals(key)) return getString(R.string.LotusFontSerif);
-        if (TextUtils.isEmpty(key) || "default".equals(key)) return getString(R.string.LotusFontDefault);
-        return key;
-    }
-
-    private void showCustomFontPicker() {
+    static void showCustomFontPicker(UniversalFragment fragment) {
+        if (fragment.getParentActivity() == null) return;
         ArrayList<String> keys = new ArrayList<>();
         ArrayList<CharSequence> labels = new ArrayList<>();
         keys.add("default"); labels.add(getString(R.string.LotusFontDefault));
@@ -542,7 +535,7 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
         keys.add("casual"); labels.add("Casual / Rounded");
 
         try {
-            java.io.File fontsDir = ApplicationLoader.applicationContext.getExternalFilesDir("fonts");
+            java.io.File fontsDir = org.telegram.messenger.ApplicationLoader.applicationContext.getExternalFilesDir("fonts");
             if (fontsDir != null) {
                 if (!fontsDir.exists()) {
                     //noinspection ResultOfMethodCallIgnored
@@ -552,8 +545,23 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
                 if (files != null) {
                     for (java.io.File f : files) {
                         if (f != null && f.isFile()) {
-                            String ln = f.getName().toLowerCase(Locale.US);
+                            String ln = f.getName().toLowerCase(java.util.Locale.US);
                             if (ln.endsWith(".ttf") || ln.endsWith(".otf")) {
+                                keys.add(f.getName());
+                                labels.add(f.getName());
+                            }
+                        }
+                    }
+                }
+            }
+            java.io.File docsFonts = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS), "LotusGram/Fonts");
+            if (docsFonts.isDirectory() && docsFonts.canRead()) {
+                java.io.File[] files = docsFonts.listFiles();
+                if (files != null) {
+                    for (java.io.File f : files) {
+                        if (f != null && f.isFile()) {
+                            String ln = f.getName().toLowerCase(java.util.Locale.US);
+                            if ((ln.endsWith(".ttf") || ln.endsWith(".otf")) && !keys.contains(f.getName())) {
                                 keys.add(f.getName());
                                 labels.add(f.getName());
                             }
@@ -564,26 +572,46 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
         } catch (Throwable ignore) {
         }
 
-        String cur = SharedSettings.lotusCustomFont.get();
-        int sel = Math.max(0, keys.indexOf(cur));
-        showRadioChoiceDialog(this, getString(R.string.LotusCustomFontTitle),
-                labels.toArray(new CharSequence[0]), sel, idx -> {
-                    if (idx >= 0 && idx < keys.size()) {
-                        SharedSettings.lotusCustomFont.set(keys.get(idx));
-                        AndroidUtilities.clearLotusTypefaceCache();
-                        if (getParentActivity() != null && getParentActivity().getWindow() != null) {
-                            AndroidUtilities.applyLotusFontToViewTree(getParentActivity().getWindow().getDecorView());
-                        }
-                        if (getParentLayout() != null) {
-                            getParentLayout().rebuildAllFragmentViews(false, false);
-                        }
-                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
-                        if (listView != null && listView.adapter != null) {
-                            listView.adapter.update(true);
-                        }
-                        BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, getString(R.string.LotusFontApplied)).show();
+        String current = SharedSettings.lotusCustomFont.get();
+        Context context = fragment.getParentActivity();
+        Theme.ResourcesProvider colors = fragment.getResourceProvider();
+        AlertDialog.Builder builder = new AlertDialog.Builder(context, colors);
+        builder.setTitle(getString(R.string.LotusCustomFontTitle));
+        LinearLayout rows = new LinearLayout(context);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        for (int index = 0; index < keys.size(); index++) {
+            String key = keys.get(index);
+            RadioColorCell row = new RadioColorCell(context, colors);
+            row.setCheckColor(Theme.getColor(Theme.key_dialogRadioBackground, colors),
+                    Theme.getColor(Theme.key_dialogRadioBackgroundChecked, colors));
+            android.graphics.Typeface face = AndroidUtilities.previewLotusFont(key);
+            if (face == null) {
+                row.setTextAndText2AndValue(labels.get(index), getString(R.string.LotusFontUnavailable), key.equals(current));
+                row.setAlpha(.55f);
+            } else {
+                android.text.SpannableString sample = new android.text.SpannableString(getString(R.string.LotusFontSample));
+                sample.setSpan(new org.telegram.ui.Components.TypefaceSpan(face), 0, sample.length(), 0);
+                row.setTextAndText2AndValue(labels.get(index), sample, key.equals(current));
+                row.setOnClickListener(v -> {
+                    builder.getDismissRunnable().run();
+                    if (fragment.getParentLayout() == null) return;
+                    android.os.Parcelable scroll = fragment.listView != null && fragment.listView.getLayoutManager() != null
+                            ? fragment.listView.getLayoutManager().onSaveInstanceState() : null;
+                    SharedSettings.lotusCustomFont.set(key);
+                    AndroidUtilities.clearLotusTypefaceCache();
+                    // Include the visible settings screen: its sliders own their TextPaint objects.
+                    fragment.getParentLayout().rebuildAllFragmentViews(true, true);
+                    if (scroll != null && fragment.listView != null && fragment.listView.getLayoutManager() != null) {
+                        fragment.listView.getLayoutManager().onRestoreInstanceState(scroll);
                     }
+                    BulletinFactory.of(fragment).createSimpleBulletin(R.raw.contact_check, getString(R.string.LotusFontApplied)).show();
                 });
+            }
+            rows.addView(row);
+        }
+        builder.setView(rows);
+        builder.setNegativeButton(getString(R.string.Cancel), null);
+        fragment.showDialog(builder.create());
     }
 
     private void showWsProxyHostDialog() {

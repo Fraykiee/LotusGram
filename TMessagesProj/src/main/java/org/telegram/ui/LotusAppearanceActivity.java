@@ -548,7 +548,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                 showAtmospherePicker();
                 return;
             case ID_CUSTOM_FONT:
-                showCustomFontPicker();
+                LotusSettingsActivity.showCustomFontPicker(this);
                 return;
             case ID_ICON_PACKS:
                 presentFragment(new LotusIconPacksActivity());
@@ -688,77 +688,6 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
         return key;
     }
 
-    private void showCustomFontPicker() {
-        ArrayList<String> keys = new ArrayList<>();
-        ArrayList<CharSequence> labels = new ArrayList<>();
-        keys.add("default"); labels.add(getString(R.string.LotusFontDefault));
-        keys.add("system"); labels.add(getString(R.string.LotusFontSystem));
-        keys.add("mono"); labels.add(getString(R.string.LotusFontMono));
-        keys.add("serif"); labels.add(getString(R.string.LotusFontSerif));
-        keys.add("condensed"); labels.add("Sans Condensed");
-        keys.add("light"); labels.add("Sans Light");
-        keys.add("casual"); labels.add("Casual / Rounded");
-
-        try {
-            java.io.File fontsDir = org.telegram.messenger.ApplicationLoader.applicationContext.getExternalFilesDir("fonts");
-            if (fontsDir != null) {
-                if (!fontsDir.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    fontsDir.mkdirs();
-                }
-                java.io.File[] files = fontsDir.listFiles();
-                if (files != null) {
-                    for (java.io.File f : files) {
-                        if (f != null && f.isFile()) {
-                            String ln = f.getName().toLowerCase(java.util.Locale.US);
-                            if (ln.endsWith(".ttf") || ln.endsWith(".otf")) {
-                                keys.add(f.getName());
-                                labels.add(f.getName());
-                            }
-                        }
-                    }
-                }
-            }
-            java.io.File docsFonts = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS), "LotusGram/Fonts");
-            if (docsFonts.isDirectory() && docsFonts.canRead()) {
-                java.io.File[] files = docsFonts.listFiles();
-                if (files != null) {
-                    for (java.io.File f : files) {
-                        if (f != null && f.isFile()) {
-                            String ln = f.getName().toLowerCase(java.util.Locale.US);
-                            if ((ln.endsWith(".ttf") || ln.endsWith(".otf")) && !keys.contains(f.getName())) {
-                                keys.add(f.getName());
-                                labels.add(f.getName());
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignore) {
-        }
-
-        String cur = SharedSettings.lotusCustomFont.get();
-        int sel = Math.max(0, keys.indexOf(cur));
-        LotusSettingsActivity.showRadioChoiceDialog(this, getString(R.string.LotusCustomFontTitle),
-                labels.toArray(new CharSequence[0]), sel, idx -> {
-                    if (idx >= 0 && idx < keys.size()) {
-                        SharedSettings.lotusCustomFont.set(keys.get(idx));
-                        AndroidUtilities.clearLotusTypefaceCache();
-                        if (getParentActivity() != null && getParentActivity().getWindow() != null) {
-                            AndroidUtilities.applyLotusFontToViewTree(getParentActivity().getWindow().getDecorView());
-                        }
-                        if (getParentLayout() != null) {
-                            getParentLayout().rebuildAllFragmentViews(false, false);
-                        }
-                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
-                        if (listView != null && listView.adapter != null) {
-                            listView.adapter.update(true);
-                        }
-                        org.telegram.ui.Components.BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, getString(R.string.LotusFontApplied)).show();
-                    }
-                });
-    }
-
     private void showCustomTitleDialog(Runnable onUpdated) {
         Context context = getParentActivity();
         if (context == null) return;
@@ -881,6 +810,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             badgeTextPaint.setTypeface(AndroidUtilities.bold());
             badgeTextPaint.setTextAlign(Paint.Align.CENTER);
             labelPaint.setTextSize(dp(12f));
+            labelPaint.setTypeface(AndroidUtilities.getRegularTypeface());
             setClickable(true);
         }
 
@@ -1054,6 +984,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             badgeTextPaint.setTypeface(AndroidUtilities.bold());
             badgeTextPaint.setTextAlign(Paint.Align.CENTER);
             labelPaint.setTextSize(dp(12f));
+            labelPaint.setTypeface(AndroidUtilities.getRegularTypeface());
             setClickable(true);
         }
 
@@ -1219,6 +1150,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             this.selected = SharedSettings.stickerShape.get();
             cardStrokePaint.setStyle(Paint.Style.STROKE);
             labelPaint.setTextSize(dp(12f));
+            labelPaint.setTypeface(AndroidUtilities.getRegularTypeface());
             labelPaint.setTextAlign(Paint.Align.CENTER);
             setClickable(true);
         }
@@ -1285,7 +1217,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
                     canvas.drawPath(shapePath, innerPaint);
                 }
 
-                labelPaint.setTypeface(isSel ? AndroidUtilities.bold() : android.graphics.Typeface.DEFAULT);
+                labelPaint.setTypeface(isSel ? AndroidUtilities.bold() : AndroidUtilities.getRegularTypeface());
                 labelPaint.setColor(isSel ? textColor : grayColor);
                 canvas.drawText(
                         TextUtils.ellipsize(labels[i], labelPaint, cardW + dp(4), TextUtils.TruncateAt.END).toString(),
@@ -1345,6 +1277,7 @@ public class LotusAppearanceActivity extends UniversalFragment implements Notifi
             badgeTextPaint.setTypeface(AndroidUtilities.bold());
             badgeTextPaint.setTextAlign(Paint.Align.CENTER);
             labelPaint.setTextSize(dp(12f));
+            labelPaint.setTypeface(AndroidUtilities.getRegularTypeface());
             setClickable(true);
         }
 

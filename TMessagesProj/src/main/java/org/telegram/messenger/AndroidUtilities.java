@@ -2548,36 +2548,50 @@ public class AndroidUtilities {
         }
     }
 
+    private static Typeface lotusTextStyle(Typeface current) {
+        if (current != null && (current == typefaceCache.get("fonts/gram.ttf")
+                || current == typefaceCache.get("fonts/num.otf")
+                || current == typefaceCache.get(TYPEFACE_ROBOTO_MONO))) return current;
+        boolean strong = current != null && (current.isBold()
+                || Build.VERSION.SDK_INT >= 28 && current.getWeight() >= 500);
+        if (current != null && current.isItalic()) {
+            return getTypeface(strong ? TYPEFACE_ROBOTO_MEDIUM_ITALIC : "fonts/ritalic.ttf");
+        }
+        return strong ? bold() : getRegularTypeface();
+    }
+
     public static void applyLotusFontToViewTree(View root) {
-        if (root == null) return;
         if (root instanceof android.widget.TextView) {
-            android.widget.TextView tv = (android.widget.TextView) root;
-            Typeface cur = tv.getTypeface();
-            boolean isBold = cur != null && cur.isBold();
-            boolean isItalic = cur != null && cur.isItalic();
-            if (isBold && isItalic) {
-                tv.setTypeface(getTypeface(TYPEFACE_ROBOTO_MEDIUM_ITALIC));
-            } else if (isBold) {
-                tv.setTypeface(bold());
-            } else if (isItalic) {
-                tv.setTypeface(getTypeface("fonts/ritalic.ttf"));
-            } else {
-                tv.setTypeface(getRegularTypeface());
-            }
+            android.widget.TextView text = (android.widget.TextView) root;
+            if (text.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod) return;
+            Typeface face = lotusTextStyle(text.getTypeface());
+            if (face != text.getTypeface()) text.setTypeface(face);
         } else if (root instanceof org.telegram.ui.ActionBar.SimpleTextView) {
-            org.telegram.ui.ActionBar.SimpleTextView stv = (org.telegram.ui.ActionBar.SimpleTextView) root;
-            Typeface cur = stv.getPaint().getTypeface();
-            if (cur != null && cur.isBold()) {
-                stv.setTypeface(bold());
-            } else {
-                stv.setTypeface(getRegularTypeface());
+            org.telegram.ui.ActionBar.SimpleTextView text = (org.telegram.ui.ActionBar.SimpleTextView) root;
+            Typeface face = lotusTextStyle(text.getPaint().getTypeface());
+            if (face != text.getPaint().getTypeface()) {
+                text.setTypeface(face);
+                text.requestLayout();
+                text.invalidate();
             }
-        } else if (root instanceof android.view.ViewGroup) {
-            android.view.ViewGroup vg = (android.view.ViewGroup) root;
-            for (int i = 0, n = vg.getChildCount(); i < n; i++) {
-                applyLotusFontToViewTree(vg.getChildAt(i));
+        } else if (root instanceof org.telegram.ui.Components.AnimatedTextView) {
+            org.telegram.ui.Components.AnimatedTextView text = (org.telegram.ui.Components.AnimatedTextView) root;
+            Typeface face = lotusTextStyle(text.getPaint().getTypeface());
+            if (face != text.getPaint().getTypeface()) {
+                text.setTypeface(face);
+                text.requestLayout();
+                text.invalidate();
+            }
+        } else if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                applyLotusFontToViewTree(group.getChildAt(i));
             }
         }
+    }
+
+    public static Typeface previewLotusFont(String key) {
+        return resolveLotusTypeface("fonts/rregular.ttf", key);
     }
 
     public static Typeface getTypeface(String assetPath) {
@@ -2586,6 +2600,15 @@ public class AndroidUtilities {
             lotusFont = org.telegram.utils.settings.SharedSettings.lotusCustomFont.get();
         } catch (Throwable ignore) {
         }
+        // Preserve the glyphs used for currency, counters and code.
+        if ("fonts/gram.ttf".equals(assetPath) || "fonts/num.otf".equals(assetPath)
+                || TYPEFACE_ROBOTO_MONO.equals(assetPath) || "fonts/rmono_var.ttf".equals(assetPath)) {
+            lotusFont = null;
+        }
+        return resolveLotusTypeface(assetPath, lotusFont);
+    }
+
+    private static Typeface resolveLotusTypeface(String assetPath, String lotusFont) {
         boolean hasCustom = lotusFont != null && !"default".equals(lotusFont) && !lotusFont.isEmpty();
         if ("fonts/rregular.ttf".equals(assetPath) && !hasCustom) {
             return Typeface.DEFAULT;
@@ -2603,7 +2626,7 @@ public class AndroidUtilities {
             if (!typefaceCache.containsKey(cacheKey)) {
                 try {
                     Typeface t = null;
-                    boolean isBold = assetPath != null && (assetPath.contains("medium") || assetPath.contains("rbold") || assetPath.contains("rextrabold") || assetPath.contains("mw_bold"));
+                    boolean isBold = assetPath != null && (assetPath.contains("medium") || assetPath.contains("rbold") || assetPath.contains("rextrabold") || assetPath.contains("mw_bold") || assetPath.contains("condensedbold"));
                     boolean isItalic = assetPath != null && assetPath.contains("italic");
                     int style = (isBold && isItalic) ? Typeface.BOLD_ITALIC : (isBold ? Typeface.BOLD : (isItalic ? Typeface.ITALIC : Typeface.NORMAL));
 
@@ -2639,6 +2662,7 @@ public class AndroidUtilities {
                                 } catch (Throwable ignore) {
                                 }
                             }
+                            if (customFile == null && "fonts/rregular.ttf".equals(assetPath)) return null;
                             if (customFile != null) {
                                 Typeface base = Typeface.createFromFile(customFile);
                                 t = style != Typeface.NORMAL ? Typeface.create(base, style) : base;

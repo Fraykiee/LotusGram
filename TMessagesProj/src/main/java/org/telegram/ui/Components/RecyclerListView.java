@@ -2534,6 +2534,10 @@ public class RecyclerListView extends RecyclerView implements IBlur3Capture {
             child.setEnabled(false);
             child.setAccessibilityDelegate(null);
         }
+        // Rows can be inflated after BaseFragment.onResume, including after scrolling.
+        if (AndroidUtilities.hasCustomLotusFont()) {
+            AndroidUtilities.applyLotusFontToViewTree(child);
+        }
         super.onChildAttachedToWindow(child);
     }
 

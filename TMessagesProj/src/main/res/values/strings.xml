@@ -12463,7 +12463,9 @@
     <string name="LotusFontSystem">System Font</string>
     <string name="LotusFontMono">Monospace</string>
     <string name="LotusFontSerif">Serif</string>
-    <string name="LotusFontApplied">Font updated (reopen screens to apply everywhere)</string>
+    <string name="LotusFontApplied">Font applied</string>
+    <string name="LotusFontSample">A quiet evening · Lotus 123</string>
+    <string name="LotusFontUnavailable">Font unavailable</string>
     <string name="LotusBypassNoForwardsTitle">Bypass Copy &amp; Save Restriction</string>
     <string name="LotusBypassNoForwardsInfo">Allow copying text and saving media in protected channels and chats</string>
     <string name="LotusWhisperTranscribeMenu">Transcribe (Whisper)</string>

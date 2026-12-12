@@ -640,7 +640,9 @@
     <string name="LotusFontSystem">Системный шрифт</string>
     <string name="LotusFontMono">Моноширинный (Mono)</string>
     <string name="LotusFontSerif">С засечками (Serif)</string>
-    <string name="LotusFontApplied">Шрифт применён (переоткройте экраны для полного обновления)</string>
+    <string name="LotusFontApplied">Шрифт применён</string>
+    <string name="LotusFontSample">Тихий вечер · Lotus 123</string>
+    <string name="LotusFontUnavailable">Не удалось загрузить шрифт</string>
     <string name="LotusBypassNoForwardsTitle">Обход запрета копирования</string>
     <string name="LotusBypassNoForwardsInfo">Разрешить копирование текста и сохранение медиа в защищённых каналах</string>
     <string name="LotusWhisperTranscribeMenu">Расшифровать (Whisper)</string>
