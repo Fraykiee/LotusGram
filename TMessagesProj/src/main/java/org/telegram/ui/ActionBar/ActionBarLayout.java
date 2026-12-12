@@ -1294,7 +1294,6 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
         int translationX = (int) innerTranslationX + getPaddingRight();
         int clipLeft = getPaddingLeft();
         int clipRight = width + getPaddingLeft();
-        int backOffset = 0;
 
         if (child == containerViewBack) {
             clipRight = translationX + dp(1);
@@ -1318,16 +1317,14 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 if (newBackTransitions()) {
                     final float pullProgress = clamp01(translationX / dpf2(56));
                     final float scale = movingCard ? 1f - cardDepth() * card : lerp(1.00f, 0.90f, pullProgress);
-                    float dx = translationX > dp(56) && !animationInProgress && predictiveBackInProgress ? translationX : Utilities.clamp(translationX, dp(56), 0);
-                    if (!predictiveBackInProgress || predictiveBackLeft) {
-                        canvas.translate(-dx, 0);
-                        clipRight += dx;
-                        backOffset += dx;
-                    } else {
-                        canvas.translate(-dx, 0);
-                        clipRight += dx;
-                        AndroidUtilities.rectTmp.set(translationX, 0, translationX + getWidth(), getHeight());
-                    }
+                    // The predictive exit moves the view an extra 56dp to compensate for
+                    // the canvas offset. Its outline must follow the view, not slide progress.
+                    final float cardLeft = child.getX();
+                    AndroidUtilities.rectTmp.set(cardLeft, 0, cardLeft + child.getWidth(), getHeight());
+                    final float dx = Utilities.clamp(translationX, dp(56), 0);
+                    canvas.translate(-dx, 0);
+                    clipLeft = (int) Math.floor(cardLeft);
+                    clipRight = (int) Math.ceil(AndroidUtilities.rectTmp.right);
                     float pivotX = predictiveBackLeft ? AndroidUtilities.rectTmp.right - dp(72) : AndroidUtilities.rectTmp.left + dp(72);
                     float pivotY = predictiveBackInProgress ? lerp(AndroidUtilities.rectTmp.centerY(), predictiveBackY, 0.45f) : AndroidUtilities.rectTmp.centerY();
                     canvas.scale(scale, scale, pivotX, pivotY);
