@@ -796,6 +796,26 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
 
     private boolean withShadow;
     private final Path clipPath = new Path();
+    private final Paint swipeEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    // Keep motion continuous as the finger releases and the settle animator takes over.
+    private float cardProgress(float offset, int width) {
+        float p = clamp01(offset / Math.max(1f, newBackTransitions() ? dpf2(56) : width));
+        switch (SharedSettings.animationStyle.get()) {
+            case SPRING: return 1f - (1f - p) * (1f - p) * (1f - p);
+            case SILKY: return p * (2f - p);
+            default: return p;
+        }
+    }
+
+    private float cardDepth() {
+        switch (SharedSettings.animationStyle.get()) {
+            case SPRING: return .145f;
+            case SILKY: return .095f;
+            default: return .065f;
+        }
+    }
+
     private float[] radii = new float[8];
     private final float[] cachedDisplayCornerRadii = new float[4];
     private boolean displayCornerRadiiValid;
@@ -1107,12 +1127,19 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             final BaseFragment prevFragment = fragmentsStack.get(fragmentsStack.size() - 2);
             prevFragment.onSlideProgress(false, progress);
             if (containerViewBack != null) {
-                if (newBackTransitions() && SharedSettings.predictiveSwipeBack.get()) {
-                    float p = clamp01(progress);
-                    float backScale = lerp(0.955f, 1.0f, p);
+                if (SharedSettings.predictiveSwipeBack.get() && !isSheet
+                        && (startedTracking || animationInProgress || predictiveBackInProgress) && value > 0) {
+                    int width = containerView.getMeasuredWidth();
+                    float p = cardProgress(value, width);
+                    float depth = cardDepth() * (1f - p);
+                    float direction = newBackTransitions() && !predictiveBackLeft ? 1f : -1f;
+                    containerViewBack.setTranslationX(direction * width * depth * .35f);
+                    containerViewBack.setScaleX(1f + depth * .75f);
+                    containerViewBack.setScaleY(1f + depth * .75f);
+                } else if (predictiveBackInProgress) {
                     containerViewBack.setTranslationX(0);
-                    containerViewBack.setScaleX(backScale);
-                    containerViewBack.setScaleY(backScale);
+                    containerViewBack.setScaleX(1);
+                    containerViewBack.setScaleY(1);
                 } else if (!newBackTransitions()) {
                     final SharedSettings.AnimationStyle style = SharedSettings.animationStyle.get();
                     if (style != SharedSettings.AnimationStyle.DEFAULT && (startedTracking || animationInProgress) && value > 0) {
@@ -1281,13 +1308,16 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             withShadow = false;
         }
         final boolean enhancedSwipeBack = SharedSettings.predictiveSwipeBack.get();
+        final boolean movingCard = enhancedSwipeBack && !isSheet && overrideWidthOffset == -1
+                && translationX > 0 && (startedTracking || animationInProgress || predictiveBackInProgress);
+        final float card = movingCard ? cardProgress(translationX, width) : 0f;
         if (!isSheet && (translationX != 0 || overrideWidthOffset != -1) && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || enhancedSwipeBack)) {
             if (child == containerView) {
                 AndroidUtilities.rectTmp.set(translationX, 0, translationX + getWidth(), getHeight());
                 float cornerFactor = Utilities.clamp01(Math.abs(translationX) / dpf2(24));
                 if (newBackTransitions()) {
                     final float pullProgress = clamp01(translationX / dpf2(56));
-                    final float scale = lerp(1.00f, 0.90f, pullProgress);
+                    final float scale = movingCard ? 1f - cardDepth() * card : lerp(1.00f, 0.90f, pullProgress);
                     float dx = translationX > dp(56) && !animationInProgress && predictiveBackInProgress ? translationX : Utilities.clamp(translationX, dp(56), 0);
                     if (!predictiveBackInProgress || predictiveBackLeft) {
                         canvas.translate(-dx, 0);
@@ -1301,13 +1331,15 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     float pivotX = predictiveBackLeft ? AndroidUtilities.rectTmp.right - dp(72) : AndroidUtilities.rectTmp.left + dp(72);
                     float pivotY = predictiveBackInProgress ? lerp(AndroidUtilities.rectTmp.centerY(), predictiveBackY, 0.45f) : AndroidUtilities.rectTmp.centerY();
                     canvas.scale(scale, scale, pivotX, pivotY);
-                } else if (enhancedSwipeBack && width > 0 && translationX > 0) {
-                    float swipeP = clamp01(translationX / (float) width);
-                    float scale = lerp(1.0f, 0.965f, swipeP);
-                    canvas.scale(scale, scale, AndroidUtilities.rectTmp.left + getWidth() * 0.5f, AndroidUtilities.rectTmp.centerY());
+                } else if (movingCard) {
+                    float scale = 1f - cardDepth() * card;
+                    float anchorY = lerp(AndroidUtilities.rectTmp.centerY(),
+                            MathUtils.clamp((float) startedTrackingY, 0f, (float) getHeight()), .32f);
+                    canvas.scale(scale, scale, AndroidUtilities.rectTmp.left + width * .30f, anchorY);
                 }
 
-                float defaultRadius = enhancedSwipeBack ? dp(28) * cornerFactor : 0f;
+                float defaultRadius = movingCard ? dp(36) * (float) Math.sqrt(card)
+                        : enhancedSwipeBack ? dp(28) * cornerFactor : 0f;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     if (!displayCornerRadiiValid) {
                         updateDisplayCornerRadii(null);
@@ -1356,6 +1388,12 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
             drawPreviewDrawables(canvas, containerView);
         }
         final boolean result = super.drawChild(canvas, child, drawingTime);
+        if (movingCard && child == containerView && card > 0) {
+            swipeEdge.setStyle(Paint.Style.STROKE);
+            swipeEdge.setStrokeWidth(dpf2(2));
+            swipeEdge.setColor(Color.argb((int) (56 * Math.min(1f, card * 4f)), 255, 255, 255));
+            canvas.drawPath(clipPath, swipeEdge);
+        }
         canvas.restoreToCount(restoreCount);
 
         if (translationX != 0 || overrideWidthOffset != -1) {
@@ -1383,7 +1421,8 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                     }
                 }
             } else if (child == containerViewBack) {
-                float opacity = MathUtils.clamp(widthOffset / (float) width, 0, 0.8f);
+                float opacity = movingCard ? .78f * (1f - card)
+                        : MathUtils.clamp(widthOffset / (float) width, 0, 0.8f);
                 scrimPaint.setColor(Color.argb((int) (120 * opacity), 0x00, 0x00, 0x00));
                 if (overrideWidthOffset != -1) {
                     canvas.drawRect(0, 0, getWidth(), getHeight() * 1.5f, scrimPaint);
@@ -1769,7 +1808,7 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
     public void onBackProgress(float t) {
         if (!predictiveInput) return;
         final float swipeAmp = MathUtils.clamp(SharedSettings.swipeBackAmplitude.get(), 0.5f, 2.0f);
-        final float dx = dp(56) * swipeAmp * CubicBezierInterpolator.StandardDecelerate.getInterpolation(t);
+        final float dx = dp(56) * CubicBezierInterpolator.StandardDecelerate.getInterpolation(clamp01(t * swipeAmp));
         predictiveBackHasProgress = t > 0;
         containerView.setTranslationX(dx);
         setInnerTranslationX(dx);
@@ -1819,7 +1858,8 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 if (newBackTransitions()) {
                     animatorSet.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
                 } else if (useSmoothSwipe) {
-                    animatorSet.setInterpolator(lotusTransitionInterpolator);
+                    animatorSet.setInterpolator(SharedSettings.animationStyle.get() == SharedSettings.AnimationStyle.SILKY
+                            ? lotusSilkyInterpolator : lotusTransitionInterpolator);
                 }
             }
         } else {
@@ -1834,7 +1874,8 @@ public class ActionBarLayout extends FrameLayout implements INavigationLayout, F
                 if (newBackTransitions()) {
                     animatorSet.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
                 } else if (useSmoothSwipe) {
-                    animatorSet.setInterpolator(lotusTransitionInterpolator);
+                    animatorSet.setInterpolator(SharedSettings.animationStyle.get() == SharedSettings.AnimationStyle.SILKY
+                            ? lotusSilkyInterpolator : lotusTransitionInterpolator);
                 }
             }
         }
