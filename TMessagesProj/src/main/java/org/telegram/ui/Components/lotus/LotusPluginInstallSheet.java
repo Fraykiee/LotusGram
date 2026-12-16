@@ -70,6 +70,31 @@ public final class LotusPluginInstallSheet {
     private LotusPluginInstallSheet() {
     }
 
+    private static void installReviewed(BaseFragment fragment, String source, boolean enable,
+                                        Runnable cancel, LotusPluginEngine.InstallCallback callback) {
+        LotusPluginEngine engine = LotusPluginEngine.getInstance();
+        if (LotusPluginEngine.detectLanguage(source, null) != LotusPluginModels.PluginLanguage.PYTHON) {
+            engine.installAsync(source, enable, callback);
+            return;
+        }
+        if (fragment.getParentActivity() == null) {
+            cancel.run();
+            return;
+        }
+        org.telegram.ui.ActionBar.AlertDialog.Builder choice = new org.telegram.ui.ActionBar.AlertDialog.Builder(
+                fragment.getParentActivity(), fragment.getResourceProvider());
+        choice.setTitle("Python 3.11 · Chaquopy");
+        choice.setMessage(getString(R.string.LotusPythonTrust));
+        choice.setPositiveButton(getString(R.string.LotusPythonTrusted), (dialog, which) ->
+                engine.installAsync(source, enable, true, callback));
+        choice.setNeutralButton(getString(R.string.LotusPythonLimited), (dialog, which) ->
+                engine.installAsync(source, enable, callback));
+        choice.setNegativeButton(getString(R.string.Cancel), (dialog, which) -> cancel.run());
+        org.telegram.ui.ActionBar.AlertDialog prompt = choice.create();
+        prompt.setOnCancelListener(dialog -> cancel.run());
+        prompt.show();
+    }
+
     public static void showFromFile(@Nullable BaseFragment fragment, @Nullable File file) {
         showFromFile(fragment, file, null);
     }
@@ -99,6 +124,12 @@ public final class LotusPluginInstallSheet {
         Context ctx = fragment.getParentActivity();
         Theme.ResourcesProvider rp = fragment.getResourceProvider();
         PluginMeta meta = LotusPluginEngine.parseMetadata(source, sourceFile);
+        try {
+            LotusPluginEngine.validateSource(source, meta);
+        } catch (IllegalArgumentException invalid) {
+            android.widget.Toast.makeText(ctx, invalid.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         LotusPluginEngine engine = LotusPluginEngine.getInstance();
         PluginRecord existing = engine.getPlugin(meta.id);
         boolean isUpdate = existing != null;
@@ -252,7 +283,9 @@ public final class LotusPluginInstallSheet {
         root.addView(metaTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
 
         // Centered Trust / Engine badge pill
-        boolean hasHighRisk = meta.hasPermission(LotusPluginModels.PERM_NETWORK);
+        boolean network = meta.hasPermission(LotusPluginModels.PERM_NETWORK);
+        boolean managesMessages = meta.hasPermission(LotusPluginModels.PERM_MANAGE_MESSAGES);
+        boolean hasHighRisk = network || managesMessages;
         int pillColor = hasHighRisk ? 0xFFF59E0B : accent;
         LinearLayout trustPill = new LinearLayout(ctx);
         trustPill.setOrientation(LinearLayout.HORIZONTAL);
@@ -269,9 +302,12 @@ public final class LotusPluginInstallSheet {
         trustPill.addView(trustIcon, LayoutHelper.createLinear(15, 15, 0, 0, 6, 0));
 
         TextView trustTv = new TextView(ctx);
-        trustTv.setText(hasHighRisk
+        boolean python = meta.language == LotusPluginModels.PluginLanguage.PYTHON;
+        String runtime = python ? "Python 3.11 / JS" :
+                LotusPluginEngine.usesQuickJs(meta, source) ? "QuickJS-NG" : "Rhino";
+        trustTv.setText(network
                 ? getString(R.string.LotusPluginSourceNetworkBadge)
-                : meta.language.badge + "  ·  " + meta.language.extension);
+                : runtime + "  ·  " + meta.language.extension);
         trustTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
         trustTv.setTypeface(AndroidUtilities.bold());
         trustTv.setTextColor(pillColor);
@@ -368,7 +404,7 @@ public final class LotusPluginInstallSheet {
         warnHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
         warnHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        int warnColor = hasHighRisk ? 0xFFEF4444 : (usesHooks ? 0xFFF59E0B : 0xFF10B981);
+        int warnColor = hasHighRisk ? 0xFFEF4444 : (usesHooks || python ? 0xFFF59E0B : 0xFF10B981);
         FrameLayout warnIconBox = new FrameLayout(ctx);
         GradientDrawable warnIconBg = new GradientDrawable();
         warnIconBg.setCornerRadius(dp(10));
@@ -392,7 +428,7 @@ public final class LotusPluginInstallSheet {
         warnTextCol.addView(warnTitle);
 
         TextView warnSub = new TextView(ctx);
-        warnSub.setText(hasHighRisk
+        warnSub.setText(python ? getString(R.string.LotusPythonModeHint) : managesMessages ? getString(R.string.LotusPluginManageMessages) : network
                 ? getString(R.string.LotusPluginNetworkWarning)
                 : getString(R.string.LotusPluginNoCriticalIssues));
         warnSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
@@ -418,14 +454,14 @@ public final class LotusPluginInstallSheet {
         if (usesHooks) {
             chipsRow.addView(makeChip(ctx, getString(R.string.LotusPluginChipAppHooks), 0xFFF59E0B, isDark));
         }
-        if (hasHighRisk) {
+        if (network) {
             chipsRow.addView(makeChip(ctx, getString(R.string.LotusPluginChipNetwork), 0xFFEF4444, isDark));
         }
         if (usesSettings) {
             chipsRow.addView(makeChip(ctx, getString(R.string.LotusPluginChipSettings), accent, isDark));
         }
-        if (hasHighRisk) {
-            chipsRow.addView(makeChip(ctx, meta.language.badge + " · " + meta.language.extension, meta.language.badgeColor, isDark));
+        if (network) {
+            chipsRow.addView(makeChip(ctx, runtime + " · " + meta.language.extension, meta.language.badgeColor, isDark));
         }
         chipsScroll.setVisibility(chipsRow.getChildCount() == 0 ? View.GONE : View.VISIBLE);
         warnCard.addView(chipsScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
@@ -537,6 +573,7 @@ public final class LotusPluginInstallSheet {
         });
         root.addView(enableRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
         root.addView(installBtn, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 54));
+        final CharSequence buttonLabel = installBtn.getText();
         installBtn.setOnClickListener(v -> {
             if (!v.isEnabled()) return;
             v.setEnabled(false);
@@ -549,7 +586,11 @@ public final class LotusPluginInstallSheet {
             if (meta.language == LotusPluginModels.PluginLanguage.PYTHON && !source.contains("__id__") && sourceFile != null) {
                 sourceToSave = "__id__ = \"" + meta.id + "\"\n__name__ = \"" + meta.name + "\"\n" + source;
             }
-            engine.installAsync(sourceToSave, enable, (installed, error) -> {
+            installReviewed(fragment, sourceToSave, enable, () -> {
+                installBtn.setEnabled(true);
+                enableRow.setEnabled(true);
+                installBtn.setText(buttonLabel);
+            }, (installed, error) -> {
                 if (sheet.isShowing()) sheet.dismiss();
                 if (fragment.getParentActivity() == null) return;
                 if (installed != null && TextUtils.isEmpty(error)) {
@@ -775,7 +816,10 @@ public final class LotusPluginInstallSheet {
             String code = editor.getText() != null ? editor.getText().toString() : "";
             saveBtn.setEnabled(false);
             saveBtn.setText(getString(R.string.LotusPluginInstalling));
-            LotusPluginEngine.getInstance().installAsync(code, true, (rec, error) -> {
+            installReviewed(fragment, code, true, () -> {
+                saveBtn.setEnabled(true);
+                saveBtn.setText(getString(R.string.LotusPluginSaveReload));
+            }, (rec, error) -> {
                 if (!sheet.isShowing()) return;
                 saveBtn.setEnabled(true);
                 saveBtn.setText(getString(R.string.LotusPluginSaveReload));

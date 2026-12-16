@@ -34,6 +34,9 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagesStorage;
+import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserConfig;
@@ -820,32 +823,156 @@ public final class LotusPluginSdk {
         sendMessageEx(dialogIdNum, text, false);
     }
 
-    public void sendMessageEx(double dialogIdNum, String text, boolean silent) {
-        requirePermission(LotusPluginModels.PERM_SEND_MESSAGES);
-        long requestedId = (long) dialogIdNum;
-        if (TextUtils.isEmpty(text)) {
-            return;
+    public String getDeviceInfo() {
+        requirePermission(LotusPluginModels.PERM_DEVICE_INFO);
+        Context ctx = ApplicationLoader.applicationContext;
+        android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+        ((android.app.ActivityManager)ctx.getSystemService(Context.ACTIVITY_SERVICE)).getMemoryInfo(mem);
+        android.os.StatFs disk = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
+        android.content.Intent battery = ctx.registerReceiver(null,
+                new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        int level = battery == null ? -1 : battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+        int scale = battery == null ? 0 : battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 0);
+        int status = battery == null ? -1 : battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1);
+        try {
+            return new JSONObject().put("manufacturer", android.os.Build.MANUFACTURER)
+                    .put("model", android.os.Build.MODEL).put("androidVersion", android.os.Build.VERSION.RELEASE)
+                    .put("kernel", System.getProperty("os.version", ""))
+                    .put("abi", android.os.Build.SUPPORTED_ABIS.length == 0 ? "" : android.os.Build.SUPPORTED_ABIS[0])
+                    .put("ramUsedMb", (mem.totalMem - mem.availMem) >> 20).put("ramTotalMb", mem.totalMem >> 20)
+                    .put("storageFreeGb", disk.getAvailableBytes() / 1073741824.0)
+                    .put("storageTotalGb", disk.getTotalBytes() / 1073741824.0)
+                    .put("batteryLevel", scale > 0 && level >= 0 ? Math.round(100f * level / scale) : -1)
+                    .put("isCharging", status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                            status == android.os.BatteryManager.BATTERY_STATUS_FULL)
+                    .put("uptimeSec", android.os.SystemClock.elapsedRealtime() / 1000).toString();
+        } catch (org.json.JSONException exception) {
+            throw new IllegalStateException(exception);
         }
-        final String safeText = text.length() > 4096 ? text.substring(0, 4096) : text;
-        AndroidUtilities.runOnUIThread(() -> {
-            long targetDialogId = requestedId;
-            if (targetDialogId == 0) {
-                BaseFragment frag = LaunchActivity.getSafeLastFragment();
-                if (frag instanceof ChatActivity) {
-                    targetDialogId = ((ChatActivity) frag).getDialogId();
+    }
+
+    public String getNetworkInfo() {
+        requirePermission(LotusPluginModels.PERM_NETWORK_INFO);
+        int account = UserConfig.selectedAccount;
+        ConnectionsManager cm = ConnectionsManager.getInstance(account);
+        try {
+            return new JSONObject().put("online", ApplicationLoader.isNetworkOnline())
+                    .put("networkType", ApplicationLoader.getCurrentNetworkType())
+                    .put("dcId", cm.getCurrentDatacenterId()).put("state", cm.getConnectionState())
+                    .put("pingMs", ConnectionsManager.native_getCurrentPingTime(account)).toString();
+        } catch (org.json.JSONException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private static JSONObject options(String json) {
+        try {
+            return new JSONObject(json);
+        } catch (org.json.JSONException ex) {
+            throw new IllegalArgumentException("Expected a message options object", ex);
+        }
+    }
+
+    private interface MessageAction {
+        void run(MessageObject message);
+    }
+
+    private void withMessage(int account, long did, int id, MessageAction action) {
+        if (did == 0 || id <= 0 || org.telegram.messenger.DialogObject.isEncryptedDialog(did)) {
+            throw new IllegalArgumentException("Expected a cloud chat and positive message ID");
+        }
+        // getMessage waits on storageQueue, so never call it on that queue or on the UI thread.
+        Utilities.globalQueue.postRunnable(() -> {
+            TLRPC.Message raw = MessagesStorage.getInstance(account).getMessage(did, id);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!record.enabled || !record.loaded || account != UserConfig.selectedAccount) return;
+                if (raw == null || raw.id != id || MessageObject.getDialogId(raw) != did) {
+                    record.addLog("ERROR", "Message unavailable in local storage: " + id);
+                    return;
                 }
-            }
-            if (targetDialogId == 0) {
-                return;
-            }
-            final long finalDialogId = targetDialogId;
-            int account = UserConfig.selectedAccount;
-            engine.runBypassingOutgoingHooks(() -> {
+                try {
+                    action.run(new MessageObject(account, raw, false, false));
+                } catch (RuntimeException error) {
+                    record.addLog("ERROR", error.toString());
+                }
+            });
+        });
+    }
+
+    public void sendMessageEx(double dialogIdNum, String text, boolean silent) {
+        sendMessageEx(dialogIdNum, text, silent, "{}");
+    }
+
+    public void sendMessageEx(double dialogIdNum, String text, boolean silent, String json) {
+        requirePermission(LotusPluginModels.PERM_SEND_MESSAGES);
+        JSONObject opts = options(json);
+        LotusMessageFormat body = new LotusMessageFormat(text, opts);
+        if (body.text.isEmpty() || body.text.length() > 4096) throw new IllegalArgumentException("Expected 1–4096 characters");
+        int reply = opts.optInt("replyToMsgId");
+        int account = UserConfig.selectedAccount;
+        AndroidUtilities.runOnUIThread(() -> {
+            if (account != UserConfig.selectedAccount || !record.enabled) return;
+            BaseFragment fragment = LaunchActivity.getSafeLastFragment();
+            long did = dialogIdNum != 0 ? (long)dialogIdNum :
+                    fragment instanceof ChatActivity && fragment.getCurrentAccount() == account ? ((ChatActivity)fragment).getDialogId() : 0;
+            if (did == 0) return;
+            MessageAction send = target -> engine.runBypassingOutgoingHooks(() -> {
                 SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(
-                        safeText, finalDialogId, null, null, null, true, null, null, null, !silent, 0, 0, null, false
-                );
+                        body.text, did, target, null, null, true, body.entities, null, null, !silent, 0, 0, null, false);
                 SendMessagesHelper.getInstance(account).sendMessage(params);
             });
+            if (reply > 0) {
+                if (org.telegram.messenger.DialogObject.isEncryptedDialog(did)) {
+                    record.addLog("ERROR", "Reply by ID requires a cloud chat");
+                    return;
+                }
+                withMessage(account, did, reply, send);
+            } else send.run(null);
+        });
+    }
+
+    public void editMessage(long did, int id, String text, String json) {
+        requirePermission(LotusPluginModels.PERM_MANAGE_MESSAGES);
+        int account = UserConfig.selectedAccount;
+        LotusMessageFormat body = new LotusMessageFormat(text, options(json));
+        if (body.text.isEmpty() || body.text.length() > 4096) throw new IllegalArgumentException("Invalid edit length");
+        withMessage(account, did, id, msg -> {
+            TLRPC.Chat chat = did < 0 ? MessagesController.getInstance(account).getChat(-did) : null;
+            if (!msg.isOutOwner() || !MessageObject.canEditMessage(account, msg.messageOwner, chat, false))
+                throw new IllegalArgumentException("Cannot edit this message");
+            SendMessagesHelper.getInstance(account).editMessage(msg, body.text, true,
+                    LaunchActivity.getSafeLastFragment(), body.entities, 0, 0);
+        });
+    }
+
+    public void deleteMessage(long did, int id, boolean revoke) {
+        requirePermission(LotusPluginModels.PERM_MANAGE_MESSAGES);
+        int account = UserConfig.selectedAccount;
+        withMessage(account, did, id, msg -> {
+            MessagesController controller = MessagesController.getInstance(account);
+            if (!msg.isOutOwner() || !msg.canDeleteMessage(false, did < 0 ? controller.getChat(-did) : null))
+                throw new IllegalArgumentException("Cannot delete this message");
+            controller.deleteMessages(new java.util.ArrayList<>(java.util.Collections.singletonList(id)),
+                    null, null, did, 0, revoke, 0);
+        });
+    }
+
+    public void forwardMessage(long from, int id, long to, boolean copyMedia) {
+        requirePermission(LotusPluginModels.PERM_READ_MESSAGES);
+        requirePermission(LotusPluginModels.PERM_SEND_MESSAGES);
+        if (to == 0 || org.telegram.messenger.DialogObject.isEncryptedDialog(to))
+            throw new IllegalArgumentException("Expected a cloud destination");
+        int account = UserConfig.selectedAccount;
+        withMessage(account, from, id, msg -> {
+            MessagesController controller = MessagesController.getInstance(account);
+            if (!msg.canForwardMessage() || msg.isSecretMedia() || controller.isPeerNoForwards(from) ||
+                    (from < 0 ? controller.getChat(-from) == null : controller.getUser(from) == null))
+                throw new IllegalArgumentException("Forwarding not available");
+            if (copyMedia && !(msg.messageOwner.media instanceof TLRPC.TL_messageMediaPhoto ||
+                    msg.messageOwner.media instanceof TLRPC.TL_messageMediaDocument))
+                throw new IllegalArgumentException("Expected photo, file or sticker");
+            engine.runBypassingOutgoingHooks(() -> SendMessagesHelper.getInstance(account).sendMessage(
+                    new java.util.ArrayList<>(java.util.Collections.singletonList(msg)), to, copyMedia, false, true, 0, 0L));
         });
     }
 

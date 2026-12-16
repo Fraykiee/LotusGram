@@ -846,6 +846,14 @@
     <string name="LotusPluginUninstall">Удалить плагин</string>
     <string name="LotusPluginUninstallConfirm">Удалить плагин</string>
     <string name="LotusCopyId">Копировать ID</string>
+    <string name="LotusPluginDeviceInfo">Модель устройства, ОС, память и батарея</string>
+    <string name="LotusPluginNetworkInfo">Соединение Telegram, дата-центр и задержка</string>
+    <string name="LotusPluginManageMessages">Изменение и удаление ваших исходящих сообщений</string>
+    <string name="LotusPluginReviewSingle">Установите этот плагин отдельно, чтобы проверить разрешения.</string>
+    <string name="LotusPythonModeHint">Полный Python получает права приложения. Выберите режим при установке.</string>
+    <string name="LotusPythonTrust">Python получит все права приложения, включая доступ к аккаунтам, файлам, переписке и сети вне списка разрешений. Доверяйте только проверенному коду. В ограниченном режиме часть Python переводится в JS.</string>
+    <string name="LotusPythonTrusted">Доверяю коду</string>
+    <string name="LotusPythonLimited">Только JS</string>
     <string name="LotusPluginPermCommands">Команды в чате (.cmd)</string>
     <string name="LotusPluginPermSend">Отправка и изменение исходящих сообщений</string>
     <string name="LotusPluginPermRead">Чтение входящих сообщений (в фоне)</string>

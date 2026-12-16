@@ -69,6 +69,17 @@ public final class LotusPluginEngine {
 
     private static final String PREFS_STATE = "lotus_plugins_state";
     private static final String PLUGINS_DIR_NAME = "lotus_plugins";
+    private static final String KEY_PYTHON_HASH = "trusted_cpython_sha256_";
+
+    private static String digest(String source) {
+        try {
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(source.getBytes(StandardCharsets.UTF_8));
+            return android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static final String KEY_ENABLED_PREFIX = "enabled_";
     private static final String KEY_DROPIN_PREFIX = "dropin_stamp_";
     private static final String DYN_MENU_ACTION_PREFIX = "__dyn:";
@@ -79,7 +90,14 @@ public final class LotusPluginEngine {
     private static final Pattern HEADER_TAG_PATTERN = Pattern.compile("^\\s*(?://|#)\\s*@([a-zA-Z0-9_\\-]+)\\s+(.+?)\\s*$");
     private static final Pattern PY_ASSIGN_HEADER_PATTERN = Pattern.compile("^\\s*(__[a-zA-Z0-9_]+__)\\s*=\\s*(.+?)\\s*$");
 
-    private static final class PluginTimeoutError extends Error {
+    static long remainingBudget() {
+        SandboxedContext cx = (SandboxedContext)org.mozilla.javascript.Context.getCurrentContext();
+        long left = cx.deadlineMs - android.os.SystemClock.uptimeMillis();
+        if (left <= 0) throw new PluginTimeoutError(cx.limitMs);
+        return left;
+    }
+
+    static final class PluginTimeoutError extends Error {
         PluginTimeoutError(long limitMs) {
             super("Execution timeout exceeded (" + limitMs + " ms)");
         }
@@ -136,6 +154,7 @@ public final class LotusPluginEngine {
         final Scriptable scope;
         final Scriptable pluginObj;
         final LotusPluginSdk sdk;
+        LotusGuest guest;
         final Object executionLock = new Object();
 
         LoadedInstance(PluginRecord record, Scriptable scope, Scriptable pluginObj, LotusPluginSdk sdk) {
@@ -437,8 +456,7 @@ public final class LotusPluginEngine {
         String lower = name.toLowerCase(Locale.US).trim();
         return lower.endsWith(".lplugin")
                 || lower.endsWith(".lotus.js")
-                || lower.endsWith(".plugin")
-                || lower.endsWith(".py");
+                || lower.endsWith(".plugin");
     }
 
     @NonNull
@@ -583,6 +601,9 @@ public final class LotusPluginEngine {
                 }
                 try {
                     PluginMeta parsed = parseMetadata(src, f);
+                    validateSource(src, parsed);
+                    // Sensitive capabilities require a reviewed install, including on updates.
+                    if (needsReview(parsed) || statePrefs.contains(KEY_PYTHON_HASH + parsed.id)) continue;
                     File target = new File(getPluginsDir(), parsed.id + parsed.language.extension);
                     writeFileAtomic(target, src);
                     PluginMeta meta = parseMetadata(src, target);
@@ -643,6 +664,7 @@ public final class LotusPluginEngine {
                         continue;
                     }
                     PluginMeta meta = parseMetadata(source, f);
+                    validateSource(source, meta);
                     boolean enabled = statePrefs.getBoolean(KEY_ENABLED_PREFIX + meta.id, false);
                     PluginRecord rec = new PluginRecord(meta, enabled);
                     records.put(meta.id, rec);
@@ -662,6 +684,34 @@ public final class LotusPluginEngine {
 
     // --- Static Metadata Parser (Zero Execution) ---
 
+    public static boolean usesQuickJs(PluginMeta meta, String source) {
+        return meta.language == PluginLanguage.JAVASCRIPT &&
+                !Pattern.compile("(?im)^\\s*//\\s*@runtime\\s+rhino\\s*$").matcher(source).find();
+    }
+
+    public static boolean needsReview(PluginMeta meta) {
+        return meta.hasPermission(LotusPluginModels.PERM_MANAGE_MESSAGES) ||
+                meta.hasPermission(LotusPluginModels.PERM_DEVICE_INFO) ||
+                meta.hasPermission(LotusPluginModels.PERM_NETWORK_INFO);
+    }
+
+    public static void validateSource(String source, PluginMeta meta) {
+        if (meta.minApiVersion < 1 || meta.minApiVersion > LotusPluginModels.CURRENT_API_VERSION ||
+                (meta.targetApiVersion != 0 && meta.targetApiVersion < meta.minApiVersion)) {
+            throw new IllegalArgumentException("Invalid or incompatible @minApi / @targetApi (Lotus API " +
+                    LotusPluginModels.CURRENT_API_VERSION + ")");
+        }
+        if (meta.language == PluginLanguage.PYTHON) {
+            String clean = stripBom(source);
+            boolean base = Pattern.compile("(?m)^class\\s+\\w+\\s*\\([^)]*\\bBasePlugin\\b[^)]*\\)\\s*:").matcher(clean).find();
+            boolean hooks = Pattern.compile("(?m)^def\\s+on_(?:command|send_message(?:_hook)?|(?:plugin_)?(?:load|unload)|message_menu(?:_click)?|receive_message|settings_action)\\s*\\(").matcher(clean).find();
+            boolean id = Pattern.compile("(?m)^(?:__id__\\s*=|#\\s*@id\\s+)", Pattern.CASE_INSENSITIVE).matcher(clean).find();
+            if (!base && !(hooks && id)) {
+                throw new IllegalArgumentException("Expected a BasePlugin class or plugin ID and a supported Python hook");
+            }
+        }
+    }
+
     @NonNull
     public static PluginMeta parseMetadata(@NonNull String source, @Nullable File file) {
         source = stripBom(source);
@@ -673,7 +723,7 @@ public final class LotusPluginEngine {
         String description = "";
         String icon = language == PluginLanguage.PYTHON ? "🐍" : "code";
         int color = language == PluginLanguage.PYTHON ? 0xFF3776AB : 0xFF9C5BFF;
-        int minApi = 1;
+        int minApi = 1, targetApi = 0;
         List<String> perms = new ArrayList<>();
         boolean permsDeclared = false;
 
@@ -711,11 +761,17 @@ public final class LotusPluginEngine {
                     case "color":
                         color = parseColorSafe(val, color);
                         break;
+                    case "targetapi":
+                        try { targetApi = Integer.parseInt(val); }
+                        catch (NumberFormatException invalid) { targetApi = -1; }
+                        if (targetApi == 0) targetApi = -1;
+                        break;
                     case "minapi":
                     case "api":
                         try {
                             minApi = Integer.parseInt(val);
-                        } catch (Throwable ignore) {
+                        } catch (NumberFormatException invalid) {
+                            minApi = -1;
                         }
                         break;
                     case "permissions":
@@ -810,7 +866,7 @@ public final class LotusPluginEngine {
             name = id;
         }
         long size = file != null && file.isFile() ? file.length() : source.getBytes(StandardCharsets.UTF_8).length;
-        return new PluginMeta(id, name, version, author, description, icon, color, minApi, language, perms, file, size);
+        return new PluginMeta(id, name, version, author, description, icon, color, minApi, targetApi, language, perms, file, size);
     }
 
     private static int parseColorSafe(@Nullable String val, int fallback) {
@@ -941,9 +997,13 @@ public final class LotusPluginEngine {
     }
 
     public void installAsync(String source, boolean enable, InstallCallback callback) {
+        installAsync(source, enable, false, callback);
+    }
+
+    public void installAsync(String source, boolean enable, boolean trustedPython, InstallCallback callback) {
         enqueueImport(() -> {
             try {
-                PluginRecord result = installOrUpdateFromSource(source, enable);
+                PluginRecord result = installOrUpdateFromSource(source, enable, trustedPython);
                 AndroidUtilities.runOnUIThread(() -> callback.finished(result, result.lastError));
             } catch (Exception ex) {
                 AndroidUtilities.runOnUIThread(() -> callback.finished(null, formatError(ex)));
@@ -953,11 +1013,17 @@ public final class LotusPluginEngine {
 
     @NonNull
     public PluginRecord installOrUpdateFromSource(@NonNull String source, boolean enableImmediately) throws Exception {
+        return installOrUpdateFromSource(source, enableImmediately, false);
+    }
+
+    private PluginRecord installOrUpdateFromSource(String source, boolean enableImmediately, boolean trustedPython) throws Exception {
         ensureInitializedInternal();
         if (TextUtils.isEmpty(source.trim())) {
             throw new IllegalArgumentException("Empty plugin source");
         }
         PluginMeta parsed = parseMetadata(source, null);
+        validateSource(source, parsed);
+        if (trustedPython && parsed.language != PluginLanguage.PYTHON) throw new IllegalArgumentException("Expected Python");
         PluginRecord existing = records.get(parsed.id);
         File target = new File(getPluginsDir(), parsed.id + parsed.language.extension);
         writeFileAtomic(target, source);
@@ -975,7 +1041,8 @@ public final class LotusPluginEngine {
         }
         PluginRecord record = new PluginRecord(meta, shouldEnable);
         records.put(meta.id, record);
-        statePrefs.edit().putBoolean(KEY_ENABLED_PREFIX + meta.id, shouldEnable).apply();
+        statePrefs.edit().putBoolean(KEY_ENABLED_PREFIX + meta.id, shouldEnable)
+                .putString(KEY_PYTHON_HASH + meta.id, trustedPython ? digest(source) : null).apply();
 
         if (shouldEnable && SharedSettings.lotusPluginsEnabled.get() && !SharedSettings.lotusPluginsSafeMode.get()) {
             loadPluginInternal(record, source);
@@ -1023,8 +1090,19 @@ public final class LotusPluginEngine {
         if (rec == null || rec.meta.sourceFile == null) return false;
         String source = readFileUtf8(rec.meta.sourceFile);
         if (TextUtils.isEmpty(source)) return false;
+        PluginMeta next = parseMetadata(source, rec.meta.sourceFile);
+        try {
+            validateSource(source, next);
+            if (!id.equals(next.id) || !rec.meta.permissions.containsAll(next.permissions)) {
+                throw new IllegalArgumentException("Plugin ID or permissions changed. Reinstall to review.");
+            }
+        } catch (IllegalArgumentException ex) {
+            rec.lastError = ex.getMessage();
+            rec.addLog("ERROR", rec.lastError);
+            return false;
+        }
         unloadPluginInternal(id);
-        rec.meta = parseMetadata(source, rec.meta.sourceFile);
+        rec.meta = next;
         rec.autoDisabledByCrash = false;
         rec.consecutiveErrors = 0;
         rec.lastError = null;
@@ -1040,7 +1118,7 @@ public final class LotusPluginEngine {
         ensureInitializedInternal();
         unloadPluginInternal(id);
         PluginRecord rec = records.remove(id);
-        statePrefs.edit().remove(KEY_ENABLED_PREFIX + id).apply();
+        statePrefs.edit().remove(KEY_ENABLED_PREFIX + id).remove(KEY_PYTHON_HASH + id).apply();
         if (rec != null && rec.meta.sourceFile != null && rec.meta.sourceFile.exists()) {
             //noinspection ResultOfMethodCallIgnored
             rec.meta.sourceFile.delete();
@@ -1101,8 +1179,13 @@ public final class LotusPluginEngine {
     private void loadPluginInternal(@NonNull PluginRecord record, @NonNull String source) {
         unloadPluginInternal(record.meta.id);
         long startNano = System.nanoTime();
+        LotusGuest guest = null;
         SandboxedContext cx = null;
         try {
+            validateSource(source, record.meta);
+            if (record.meta.targetApiVersion > LotusPluginModels.CURRENT_API_VERSION) {
+                record.addLog("WARN", "Plugin targets newer API " + record.meta.targetApiVersion);
+            }
             cx = enterContext(HOOK_TIMEOUT_BG_MS);
             Scriptable scope = cx.initStandardObjects();
             // Strip reflection-capable Java globals if present
@@ -1142,30 +1225,43 @@ public final class LotusPluginEngine {
             // Clear stale dynamic UI hooks before re-evaluating plugin
             dynamicMenusByPlugin.remove(record.meta.id);
 
-            // Shared JS/Python UI callback & client-interaction bridge
-            cx.evaluateString(scope, JS_UI_BRIDGE_PRELUDE, "__lotus_bridge.js", 1, null);
-
-            String evalCode = record.meta.language == PluginLanguage.PYTHON
-                    ? LotusPythonTranspiler.transpile(source)
-                    : source;
-            // The trusted bridge and Python translation are host work. Start the
-            // plugin budget here, shared by evaluation, settings and onLoad.
-            cx.deadlineMs = android.os.SystemClock.uptimeMillis() + HOOK_TIMEOUT_BG_MS;
-            Object evalResult = cx.evaluateString(scope, evalCode, record.meta.id + record.meta.language.extension, 1, null);
-            Scriptable pluginObj = registeredHolder[0];
-            if (pluginObj == null) {
-                Object modExp = ScriptableObject.getProperty(moduleObj, "exports");
-                if (modExp instanceof Scriptable && ((Scriptable) modExp).getIds().length > 0) {
-                    pluginObj = (Scriptable) modExp;
-                } else if (evalResult instanceof Scriptable) {
-                    pluginObj = (Scriptable) evalResult;
+            boolean python = record.meta.language == PluginLanguage.PYTHON;
+            boolean legacy = !usesQuickJs(record.meta, source);
+            Scriptable pluginObj;
+            String approved = statePrefs.getString(KEY_PYTHON_HASH + record.meta.id, null);
+            if (approved != null) {
+                if (!python || !approved.equals(digest(source))) {
+                    throw new IllegalStateException("Python source changed. Review and reinstall this version.");
                 }
+                LotusCPython runtime = new LotusCPython(scope, rawSdkBridge);
+                guest = runtime;
+                runtime.start(record.meta.id, stripBom(source));
+                cx.deadlineMs = android.os.SystemClock.uptimeMillis() + HOOK_TIMEOUT_BG_MS;
+                pluginObj = runtime.bind(cx);
+            } else if (!legacy) {
+                LotusQuickJs runtime = new LotusQuickJs(scope, rawSdkBridge);
+                guest = runtime;
+                cx.deadlineMs = android.os.SystemClock.uptimeMillis() + HOOK_TIMEOUT_BG_MS;
+                pluginObj = runtime.load(cx, JS_UI_BRIDGE_PRELUDE, source);
+            } else {
+                cx.evaluateString(scope, JS_UI_BRIDGE_PRELUDE, "__lotus_bridge.js", 1, null);
+                String evalCode = python ? LotusPythonTranspiler.transpile(source, record.pythonLines) : source;
+                cx.deadlineMs = android.os.SystemClock.uptimeMillis() + HOOK_TIMEOUT_BG_MS;
+                Object evaluated = cx.evaluateString(scope, evalCode, record.meta.id + record.meta.language.extension, 1, null);
+                pluginObj = registeredHolder[0];
+                if (pluginObj == null) {
+                    Object modExp = ScriptableObject.getProperty(moduleObj, "exports");
+                    if (modExp instanceof Scriptable && ((Scriptable)modExp).getIds().length > 0) {
+                        pluginObj = (Scriptable)modExp;
+                    } else if (evaluated instanceof Scriptable) {
+                        pluginObj = (Scriptable)evaluated;
+                    }
+                }
+                if (pluginObj == null) throw new IllegalStateException("Expected registerPlugin({...}) or BasePlugin");
             }
-            if (pluginObj == null) {
-                throw new IllegalStateException("Plugin did not call registerPlugin({...}) or define BasePlugin");
-            }
-
+            record.addLog("INFO", approved != null ? "CPython 3.11 / Chaquopy" : python ? "Python compatibility / Rhino" : legacy ? "Rhino" : "QuickJS-NG 0.18.0");
             LoadedInstance inst = new LoadedInstance(record, scope, pluginObj, sdk);
+            inst.guest = guest;
             record.hasOnCommand = hasFunction(pluginObj, "onCommand");
             record.hasOnSendMessage = hasFunction(pluginObj, "onSendMessage");
             record.hasOnReceiveMessage = hasFunction(pluginObj, "onReceiveMessage");
@@ -1185,9 +1281,14 @@ public final class LotusPluginEngine {
             long micros = (System.nanoTime() - startNano) / 1000L;
             record.addLog("INFO", String.format(Locale.US, "Loaded v%s in %.2f ms", record.meta.version, micros / 1000.0));
         } catch (Throwable t) {
+            if (guest != null) guest.close();
+            loadedInstances.remove(record.meta.id);
+            cancelAllTimersForPlugin(record.meta.id);
+            eventSubsByPlugin.remove(record.meta.id);
+            removeAllMethodHooksForPlugin(record.meta.id);
             dynamicMenusByPlugin.remove(record.meta.id);
             record.loaded = false;
-            record.lastError = formatError(t);
+            record.lastError = formatError(t, record);
             if (t instanceof PluginTimeoutError) {
                 record.enabled = false;
                 record.autoDisabledByCrash = true;
@@ -1294,7 +1395,25 @@ public final class LotusPluginEngine {
         putFn(o, "showSheet", (c, s, t, a) -> { sdk.showSheet(argStr(a, 0, ""), argStr(a, 1, "")); return undef; });
         putFn(o, "showSheetWithCopy", (c, s, t, a) -> { sdk.showSheetWithCopy(argStr(a, 0, ""), argStr(a, 1, ""), argStrOrNull(a, 2)); return undef; });
         putFn(o, "sendMessage", (c, s, t, a) -> { sdk.sendMessage(argNum(a, 0, 0), argStr(a, 1, "")); return undef; });
-        putFn(o, "sendMessageEx", (c, s, t, a) -> { sdk.sendMessageEx(argNum(a, 0, 0), argStr(a, 1, ""), argBool(a, 2, false)); return undef; });
+        putFn(o, "selectedAccount", (c, s, t, a) -> org.telegram.messenger.UserConfig.selectedAccount);
+        putFn(o, "getDeviceInfo", (c, s, t, a) -> sdk.getDeviceInfo());
+        putFn(o, "getNetworkInfo", (c, s, t, a) -> sdk.getNetworkInfo());
+        putFn(o, "sendMessageEx", (c, s, t, a) -> {
+            sdk.sendMessageEx(argNum(a, 0, 0), argStr(a, 1, ""), argBool(a, 2, false), argStr(a, 3, "{}"));
+            return undef;
+        });
+        putFn(o, "editMessage", (c, s, t, a) -> {
+            sdk.editMessage((long)argNum(a, 0, 0), (int)argNum(a, 1, 0), argStr(a, 2, ""), argStr(a, 3, "{}"));
+            return undef;
+        });
+        putFn(o, "deleteMessage", (c, s, t, a) -> {
+            sdk.deleteMessage((long)argNum(a, 0, 0), (int)argNum(a, 1, 0), argBool(a, 2, false));
+            return undef;
+        });
+        putFn(o, "forwardMessage", (c, s, t, a) -> {
+            sdk.forwardMessage((long)argNum(a, 0, 0), (int)argNum(a, 1, 0), (long)argNum(a, 2, 0), argBool(a, 3, false));
+            return undef;
+        });
         putFn(o, "scheduleTimer", (c, s, t, a) -> sdk.scheduleTimer(argStr(a, 0, ""), argNum(a, 1, 0), argBool(a, 2, false)));
         putFn(o, "cancelTimer", (c, s, t, a) -> { sdk.cancelTimer(argInt(a, 0, 0)); return undef; });
         putFn(o, "subscribeEvent", (c, s, t, a) -> { sdk.subscribeEvent(argStr(a, 0, ""), argStr(a, 1, "")); return undef; });
@@ -1504,16 +1623,23 @@ public final class LotusPluginEngine {
             + "  getDraft: function() { return String(__rawLotus.getDraft()); },\n"
             + "  setDraft: function(t) { __rawLotus.setDraft(String(t == null ? '' : t)); },\n"
             + "  appendDraft: function(t) { __rawLotus.appendDraft(String(t == null ? '' : t)); },\n"
+            + "  getDeviceInfo: function() { return JSON.parse(__rawLotus.getDeviceInfo()); },\n"
+            + "  getNetworkInfo: function() { return JSON.parse(__rawLotus.getNetworkInfo()); },\n"
+            + "  editMessage: function(d, id, text, opts) { __rawLotus.editMessage(Number(d), Number(id), String(text), JSON.stringify(opts || {})); },\n"
+            + "  deleteMessage: function(d, id, revoke) { __rawLotus.deleteMessage(Number(d), Number(id), !!revoke); },\n"
+            + "  forwardMessage: function(from, id, to) { __rawLotus.forwardMessage(Number(from), Number(id), Number(to), false); },\n"
+            + "  sendMedia: function(from, id, to) { __rawLotus.forwardMessage(Number(from), Number(id), Number(to), true); },\n"
             + "  sendMessage: function(did, txt, opts) {\n"
-            + "    if (txt === undefined) { __rawLotus.sendMessageEx(0, String(did), false); }\n"
-            + "    else if (typeof txt === 'object' && txt !== null) { __rawLotus.sendMessageEx(0, String(did), !!txt.silent); }\n"
-            + "    else { __rawLotus.sendMessageEx(Number(did), String(txt), !!(opts && opts.silent)); }\n"
+            + "    if (txt === undefined || (typeof txt === 'object' && txt !== null)) { opts = txt; txt = did; did = 0; }\n"
+            + "    __rawLotus.sendMessageEx(Number(did), String(txt), !!(opts && opts.silent), JSON.stringify(opts || {}));\n"
             + "  },\n"
             + "  httpGetAsync: function(u, h, cb) { __rawLotus.httpGetAsync(String(u), h ? (typeof h === 'string' ? h : JSON.stringify(h)) : null, typeof cb === 'function' ? __lotus_reg_cb(cb, null) : String(cb)); },\n"
             + "  httpRequest: function(opts, cb) {\n"
             + "    if (!opts || !opts.url) return;\n"
             + "    var fn = cb || opts.onComplete || opts.callback;\n"
+            + "    if (!fn) return new Promise(function(resolve, reject) { __jsLotus.httpRequest(opts, function(r) { if (r.error) reject(new Error(String(r.error))); else resolve(r); }); });\n"
             + "    var cbRef = typeof fn === 'function' ? __lotus_reg_cb(function(r) {\n"
+            + "      delete __lotus_callbacks[cbRef];\n"
             + "      r.json = function() { try { return JSON.parse(r.body); } catch (e) { return null; } };\n"
             + "      return fn(r);\n"
             + "    }, null) : String(fn || '');\n"
@@ -1522,12 +1648,12 @@ public final class LotusPluginEngine {
             + "    __rawLotus.httpRequestAsync(String(opts.method || 'GET'), String(opts.url), hdrStr, bodyStr, cbRef);\n"
             + "  },\n"
             + "  httpGet: function(u, hOrCb, cb) {\n"
-            + "    if (typeof hOrCb === 'function') { __jsLotus.httpRequest({ method: 'GET', url: u }, hOrCb); }\n"
-            + "    else { __jsLotus.httpRequest({ method: 'GET', url: u, headers: hOrCb }, cb); }\n"
+            + "    if (typeof hOrCb === 'function') { return __jsLotus.httpRequest({ method: 'GET', url: u }, hOrCb); }\n"
+            + "    else { return __jsLotus.httpRequest({ method: 'GET', url: u, headers: hOrCb }, cb); }\n"
             + "  },\n"
             + "  httpPost: function(u, body, hOrCb, cb) {\n"
-            + "    if (typeof hOrCb === 'function') { __jsLotus.httpRequest({ method: 'POST', url: u, body: body }, hOrCb); }\n"
-            + "    else { __jsLotus.httpRequest({ method: 'POST', url: u, body: body, headers: hOrCb }, cb); }\n"
+            + "    if (typeof hOrCb === 'function') { return __jsLotus.httpRequest({ method: 'POST', url: u, body: body }, hOrCb); }\n"
+            + "    else { return __jsLotus.httpRequest({ method: 'POST', url: u, body: body, headers: hOrCb }, cb); }\n"
             + "  },\n"
             + "  setTimeout: function(fn, ms) { return Number(__rawLotus.scheduleTimer(__lotus_reg_cb(fn, null), Number(ms || 0), false)); },\n"
             + "  clearTimeout: function(id) { __rawLotus.cancelTimer(id | 0); },\n"
@@ -1574,6 +1700,7 @@ public final class LotusPluginEngine {
                     org.mozilla.javascript.Context.exit();
                 }
             }
+            if (inst.guest != null) inst.guest.close();
         }
         inst.record.addLog("INFO", "Unloaded");
     }
@@ -1687,6 +1814,7 @@ public final class LotusPluginEngine {
         Object fn = ScriptableObject.getProperty(inst.scope, "__lotus_invoke_cb");
         if (fn instanceof Function) {
             ((Function) fn).call(cx, inst.scope, inst.scope, new Object[]{callbackId, payload});
+            cx.processMicrotasks();
         }
     }
 
@@ -1749,13 +1877,13 @@ public final class LotusPluginEngine {
             return OutgoingHookResult.PASS;
         }
         String current = text;
-        boolean modified = false;
+        OutgoingHookResult result = OutgoingHookResult.PASS;
 
         // 1. Check dot-command (`.cmd args`) on non-caption messages
         if (!isCaption && current.length() >= 2 && current.charAt(0) == '.' && Character.isLetterOrDigit(current.charAt(1))) {
-            int spaceIdx = current.indexOf(' ');
-            String cmdName = (spaceIdx > 0 ? current.substring(1, spaceIdx) : current.substring(1)).toLowerCase(Locale.US);
-            String cmdArgs = spaceIdx > 0 ? current.substring(spaceIdx + 1).trim() : "";
+            String[] parts = current.substring(1).split("\\s+", 2);
+            String cmdName = parts[0].toLowerCase(Locale.US);
+            String cmdArgs = parts.length > 1 ? parts[1].trim() : "";
 
             for (LoadedInstance inst : loadedInstances.values()) {
                 if (!inst.record.enabled || !inst.record.loaded || !inst.record.hasOnCommand) continue;
@@ -1764,9 +1892,10 @@ public final class LotusPluginEngine {
                 if (res.action == OutgoingHookResult.Action.CANCEL) {
                     return OutgoingHookResult.CANCEL;
                 }
+                if (res.stopPropagation) return res;
                 if (res.action == OutgoingHookResult.Action.MODIFY && res.newText != null) {
                     current = res.newText;
-                    modified = true;
+                    result = res;
                     break;
                 }
             }
@@ -1780,13 +1909,14 @@ public final class LotusPluginEngine {
             if (res.action == OutgoingHookResult.Action.CANCEL) {
                 return OutgoingHookResult.CANCEL;
             }
+            if (res.stopPropagation) return res;
             if (res.action == OutgoingHookResult.Action.MODIFY && res.newText != null) {
                 current = res.newText;
-                modified = true;
+                result = res;
             }
         }
 
-        return modified ? OutgoingHookResult.modify(current) : OutgoingHookResult.PASS;
+        return result;
     }
 
     private OutgoingHookResult invokeOutgoingOnInstance(
@@ -1811,11 +1941,18 @@ public final class LotusPluginEngine {
                 ScriptableObject.putProperty(arg, "isCaption", isCaption);
                 if (cmdName != null) {
                     ScriptableObject.putProperty(arg, "name", cmdName);
+                    ScriptableObject.putProperty(arg, "cmd", cmdName);
+                    ScriptableObject.putProperty(arg, "command", cmdName);
+                    ScriptableObject.putProperty(arg, "rawCommand", text.substring(0, cmdName.length() + 1));
                     ScriptableObject.putProperty(arg, "args", cmdArgs != null ? cmdArgs : "");
                 }
                 Object ret = callPluginFunctionLocked(cx, inst, fnName, new Object[]{arg});
+                OutgoingHookResult result = parseOutgoingResult(cx, inst.scope, ret, text);
+                if (result.newText != null && (result.newText.isEmpty() || result.newText.length() > 4096)) {
+                    throw new IllegalArgumentException("Invalid outgoing plugin message length");
+                }
                 inst.record.consecutiveErrors = 0;
-                return parseOutgoingResult(ret);
+                return result;
             } catch (Throwable t) {
                 handlePluginError(inst, fnName, t);
                 return OutgoingHookResult.PASS;
@@ -1826,12 +1963,12 @@ public final class LotusPluginEngine {
         }
     }
 
-    private static OutgoingHookResult parseOutgoingResult(@Nullable Object ret) {
+    private static OutgoingHookResult parseOutgoingResult(org.mozilla.javascript.Context cx, Scriptable scope, Object ret, String original) throws Exception {
         if (ret == null || ret == org.mozilla.javascript.Context.getUndefinedValue()) {
             return OutgoingHookResult.PASS;
         }
-        if (ret instanceof String) {
-            return OutgoingHookResult.modify((String) ret);
+        if (ret instanceof CharSequence) {
+            return original.contentEquals((CharSequence) ret) ? OutgoingHookResult.PASS : OutgoingHookResult.modify(ret.toString());
         }
         if (ret instanceof Boolean && !((Boolean) ret)) {
             return OutgoingHookResult.CANCEL;
@@ -1842,10 +1979,14 @@ public final class LotusPluginEngine {
             if ("cancel".equalsIgnoreCase(action)) {
                 return OutgoingHookResult.CANCEL;
             }
-            if ("modify".equalsIgnoreCase(action)) {
+            boolean last = "modify_final".equalsIgnoreCase(action);
+            if (last || "modify".equalsIgnoreCase(action)) {
                 String newText = optString(obj, "text", null);
                 if (newText != null) {
-                    return OutgoingHookResult.modify(newText);
+                    String json = org.mozilla.javascript.NativeJSON.stringify(cx, scope, obj, null, null).toString();
+                    LotusMessageFormat formatted = new LotusMessageFormat(newText, new org.json.JSONObject(json));
+                    if (!last && formatted.entities == null && original.equals(formatted.text)) return OutgoingHookResult.PASS;
+                    return new OutgoingHookResult(OutgoingHookResult.Action.MODIFY, formatted.text, formatted.entities, last);
                 }
             }
         }
@@ -2281,13 +2422,24 @@ public final class LotusPluginEngine {
     private static Object callPluginFunctionLocked(SandboxedContext cx, LoadedInstance inst, String name, Object[] args) {
         Object prop = ScriptableObject.getProperty(inst.pluginObj, name);
         if (prop instanceof Function) {
-            return ((Function) prop).call(cx, inst.scope, inst.pluginObj, args);
+            // The original guide documents (name, args, context), while bundled plugins take a single object.
+            if ("onCommand".equals(name) && args.length == 1 && args[0] instanceof Scriptable) {
+                Object arity = ScriptableObject.getProperty((Function) prop, "length");
+                if (arity instanceof Number && ((Number) arity).intValue() >= 2) {
+                    Scriptable command = (Scriptable) args[0];
+                    args = new Object[]{ScriptableObject.getProperty(command, "name"),
+                            ScriptableObject.getProperty(command, "args"), command};
+                }
+            }
+            Object value = ((Function) prop).call(cx, inst.scope, inst.pluginObj, args);
+            cx.processMicrotasks();
+            return value;
         }
         return org.mozilla.javascript.Context.getUndefinedValue();
     }
 
     private void handlePluginError(LoadedInstance inst, String hookName, Throwable t) {
-        String err = formatError(t);
+        String err = formatError(t, inst.record);
         inst.record.lastError = hookName + ": " + err;
         inst.record.addLog("ERROR", hookName + " -> " + err);
         inst.record.consecutiveErrors++;
@@ -2298,7 +2450,11 @@ public final class LotusPluginEngine {
             inst.record.enabled = false;
             statePrefs.edit().putBoolean(KEY_ENABLED_PREFIX + inst.record.meta.id, false).apply();
             dynamicMenusByPlugin.remove(inst.record.meta.id);
-            loadedInstances.remove(inst.record.meta.id);
+            loadedInstances.remove(inst.record.meta.id, inst);
+            if (inst.guest != null) inst.guest.close();
+            cancelAllTimersForPlugin(inst.record.meta.id);
+            eventSubsByPlugin.remove(inst.record.meta.id);
+            removeAllMethodHooksForPlugin(inst.record.meta.id);
             inst.record.loaded = false;
             inst.record.hasOnCommand = false;
             inst.record.hasOnSendMessage = false;
@@ -2311,8 +2467,29 @@ public final class LotusPluginEngine {
         }
     }
 
+    private static String formatError(Throwable t, PluginRecord record) {
+        if (t instanceof org.mozilla.javascript.RhinoException && !record.pythonLines.isEmpty()) {
+            org.mozilla.javascript.RhinoException error = (org.mozilla.javascript.RhinoException)t;
+            int line = error.lineNumber();
+            for (org.mozilla.javascript.ScriptStackElement frame : error.getScriptStack()) {
+                if (frame.fileName != null && frame.fileName.endsWith(".plugin") &&
+                        record.pythonLines.floorKey(frame.lineNumber) != null) {
+                    line = frame.lineNumber;
+                    break;
+                }
+            }
+            java.util.Map.Entry<Integer, Integer> entry = record.pythonLines.floorEntry(line);
+            if (entry != null) return "Python line " + entry.getValue() + " — " + formatError(t);
+        }
+        return formatError(t);
+    }
+
     private static String formatError(Throwable t) {
         if (t == null) return "Unknown error";
+        if (t instanceof org.mozilla.javascript.RhinoException) {
+            org.mozilla.javascript.RhinoException error = (org.mozilla.javascript.RhinoException)t;
+            return error.details() + " (" + error.sourceName() + ":" + error.lineNumber() + ") " + error.getScriptStackTrace();
+        }
         String msg = t.getMessage();
         return TextUtils.isEmpty(msg) ? t.getClass().getSimpleName() : msg;
     }

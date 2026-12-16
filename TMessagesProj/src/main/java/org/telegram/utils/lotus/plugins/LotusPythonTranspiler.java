@@ -67,6 +67,12 @@ public final class LotusPythonTranspiler {
 
     @NonNull
     public static String transpile(@NonNull String pythonSource) {
+        return transpile(pythonSource, new java.util.TreeMap<>());
+    }
+
+    static String transpile(String pythonSource, java.util.TreeMap<Integer, Integer> sourceLines) {
+        sourceLines.clear();
+        int scanned = 0, generatedLine = 1;
         if (!pythonSource.isEmpty() && pythonSource.charAt(0) == '\uFEFF') {
             pythonSource = pythonSource.substring(1);
         }
@@ -104,8 +110,28 @@ public final class LotusPythonTranspiler {
                 }
             }
 
+            while (scanned < out.length()) {
+                if (out.charAt(scanned++) == '\n') generatedLine++;
+            }
+            sourceLines.put(generatedLine, line.lineNumber);
             BlockFrame current = stack.peek();
 
+            if (trimmed.matches("(?:from|import)\\s+(?:android|java|javax|jnius)(?:[.\\s].*)?")
+                    || trimmed.matches("(?:from|import)\\s+.*\\bfind_class\\b.*")) {
+                throw new IllegalArgumentException("Python line " + line.lineNumber +
+                        ": Java imports and find_class are blocked. Use lotus.getDeviceInfo() with @permissions device_info.");
+            }
+            if (trimmed.matches("from\\s+(?:base_plugin|client_utils|android_utils|ui\\.settings|ui\\.bulletin)\\s+import\\s+.*")) {
+                String imported = trimmed.substring(trimmed.indexOf("import") + 6).replace("(", "").replace(")", "");
+                for (String item : imported.split(",")) {
+                    String[] alias = item.trim().split("\\s+as\\s+");
+                    if (alias.length == 2 && alias[0].matches("[a-zA-Z_]\\w*") && alias[1].matches("[a-zA-Z_]\\w*")) {
+                        out.append("var ").append(alias[1]).append(" = ").append(alias[0]).append(";\n");
+                    }
+                }
+                continue;
+            }
+            if (trimmed.equals("super().__init__()")) continue; // Parent constructor already emitted.
             // Skip Python import statements (stdlib & shims are preloaded)
             if (trimmed.startsWith("import ") || trimmed.startsWith("from ")) {
                 continue;
@@ -648,6 +674,9 @@ public final class LotusPythonTranspiler {
         if (inPos <= forPos) return null;
         String mapExpr = inner.substring(0, forPos).trim();
         String varPart = inner.substring(forPos + 3, inPos).trim();
+        if (!varPart.matches("[a-zA-Z_]\\w*")) {
+            throw new IllegalArgumentException("Expected a single comprehension variable: " + varPart);
+        }
         String rest = inner.substring(inPos + 2).trim();
         int ifPos = findTopLevelKeyword(rest, "if");
         String iterExpr = ifPos > 0 ? rest.substring(0, ifPos).trim() : rest;
@@ -705,7 +734,10 @@ public final class LotusPythonTranspiler {
                 if (close > i) {
                     String inside = s.substring(i + 1, close);
                     boolean isCall = out.length() > 0 && isCallTargetEnd(out.charAt(out.length() - 1));
-                    if (isCall) {
+                    String generator = tryTranslateListComprehension(inside.trim());
+                    if (generator != null) {
+                        out.append('(').append(generator).append(')');
+                    } else if (isCall) {
                         out.append('(').append(translateCallArgs(inside)).append(')');
                     } else {
                         out.append('(').append(translateExpr(inside)).append(')');
@@ -1345,8 +1377,11 @@ public final class LotusPythonTranspiler {
             + "  get_draft: function() { return __rawLotus.getDraft ? String(__rawLotus.getDraft()) : ''; },\n"
             + "  set_draft: function(t) { if (__rawLotus.setDraft) __rawLotus.setDraft(String(t == null ? '' : t)); },\n"
             + "  append_draft: function(t) { if (__rawLotus.appendDraft) __rawLotus.appendDraft(String(t == null ? '' : t)); },\n"
-            + "  send_message: function(did, txt) { if (txt === undefined) { __rawLotus.sendMessage(0, String(did)); } else { __rawLotus.sendMessage(Number(did), String(txt)); } },\n"
-            + "  sendMessage: function(did, txt) { if (txt === undefined) { __rawLotus.sendMessage(0, String(did)); } else { __rawLotus.sendMessage(Number(did), String(txt)); } },\n"
+            + "  send_message: __jsLotus.sendMessage, sendMessage: __jsLotus.sendMessage,\n"
+            + "  getDeviceInfo: __jsLotus.getDeviceInfo, get_device_info: __jsLotus.getDeviceInfo,\n"
+            + "  getNetworkInfo: __jsLotus.getNetworkInfo, get_network_info: __jsLotus.getNetworkInfo,\n"
+            + "  editMessage: __jsLotus.editMessage, deleteMessage: __jsLotus.deleteMessage,\n"
+            + "  forwardMessage: __jsLotus.forwardMessage, sendMedia: __jsLotus.sendMedia,\n"
             + "  http_get: function(u, h, cb) { __rawLotus.httpGetAsync(String(u), h ? (typeof h === 'string' ? h : JSON.stringify(h)) : null, String(cb)); },\n"
             + "  httpGetAsync: function(u, h, cb) { __rawLotus.httpGetAsync(String(u), h ? (typeof h === 'string' ? h : JSON.stringify(h)) : null, String(cb)); },\n"
             + "  format_date: function(ts) { return String(__rawLotus.formatDate(Number(ts))); },\n"
@@ -1361,10 +1396,47 @@ public final class LotusPythonTranspiler {
             + "function get_user_config() { return null; }\n"
             + "function get_account_instance() { return null; }\n"
             + "function get_connections_manager() { return null; }\n"
-            + "function run_on_ui_thread(fn) { if (typeof fn === 'function') fn(); }\n"
-            + "function run_on_queue(fn) { if (typeof fn === 'function') fn(); }\n"
+            + "function get_selected_account() { return Number(__rawLotus.selectedAccount()); }\n"
+            + "var __hookAccount = null;\n"
+            + "function get_hook_account() { return __hookAccount == null ? get_selected_account() : __hookAccount; }\n"
+            + "function __withAccount(account, callback) {\n"
+            + "  var before = __hookAccount;\n"
+            + "  __hookAccount = account;\n"
+            + "  try { return callback(); } finally { __hookAccount = before; }\n"
+            + "}\n"
+            + "var PLUGINS_QUEUE = 'plugins';\n"
+            + "function run_on_queue() {\n"
+            + "  var opts = __py_kw_arg(arguments, ['fn', 'queue_name', 'delay']);\n"
+            + "  var account = get_hook_account();\n"
+            + "  return __jsLotus.setTimeout(function() { __withAccount(account, opts.fn); }, Number(opts.delay || 0));\n"
+            + "}\n"
+            + "function run_on_ui_thread(fn, delay) {\n"
+            + "  // Native UI SDK methods marshal to Android's UI thread themselves.\n"
+            + "  return delay ? run_on_queue(fn, PLUGINS_QUEUE, delay) : fn();\n"
+            + "}\n"
             + "function log(m) { lotus.log(m); }\n"
-            + "function send_message(params) { if (params && typeof params === 'object') { lotus.send_message(params.peer || params.dialog_id || 0, params.message || params.text || ''); } else if (params) { lotus.send_message(0, String(params)); } }\n"
+            + "function __sendText(p, mode, account) {\n"
+            + "  if (account == null) account = get_hook_account();\n"
+            + "  if (Number(account) !== get_selected_account()) throw new Error('Inactive Telegram account');\n"
+            + "  if (p.document || p.photo || p.file_path) throw new Error('Use lotus.sendMedia with a cached message');\n"
+            + "  var opts = { silent: p.silent === true || p.notify === false, replyToMsgId: p.replyToMsgId || p.reply_to_msg_id,\n"
+            + "    entities: p.entities, parseMode: mode || p.parse_mode || p.parseMode, quote: p.quote, code: p.code };\n"
+            + "  lotus.send_message(Number(p.peer || p.dialog_id || 0), String(p.message || p.text || ''), opts);\n"
+            + "}\n"
+            + "function send_message() {\n"
+            + "  var o = __py_kw_arg(arguments, ['params', 'parse_mode']);\n"
+            + "  var p = o.params;\n"
+            + "  __sendText(typeof p === 'string' ? {message:p} : p, o.parse_mode, o.account);\n"
+            + "}\n"
+            + "function send_text() {\n"
+            + "  var p = __py_kw_arg(arguments, ['peer','text']);\n"
+            + "  __sendText(p, p.parse_mode, p.account);\n"
+            + "}\n"
+            + "function get_client(account) {\n"
+            + "  var a = account == null ? get_hook_account() : account;\n"
+            + "  return {account:a, send_message:function(p,m){__sendText(p,m,a);},\n"
+            + "    send_text:function(){var p = __py_kw_arg(arguments,['peer','text']); __sendText(p,p.parse_mode,a);}};\n"
+            + "}\n"
             + "function MenuItemData() {\n"
             + "  return __py_kw_arg(arguments, ['menu_type', 'text', 'on_click', 'icon', 'subtext', 'item_id', 'color']);\n"
             + "}\n"
@@ -1458,10 +1530,11 @@ public final class LotusPythonTranspiler {
             + "var random = { randint: function(a, b) { return Math.floor(Math.random() * (b - a + 1)) + a; }, choice: function(arr) { return arr[Math.floor(Math.random() * arr.length)]; }, random: function() { return Math.random(); } };\n"
             + "var time = { time: function() { return Date.now() / 1000.0; } };\n"
             + "var re = { sub: function(p, r, s) { return __origStrReplace.call(String(s), new RegExp(p, 'g'), String(r)); }, search: function(p, s) { return new RegExp(p).exec(String(s)); }, findall: function(p, s) { return String(s).match(new RegExp(p, 'g')) || []; }, split: function(p, s) { return __origStrSplit.call(String(s), new RegExp(p)); } };\n"
-            + "var HookStrategy = { DEFAULT: 'pass', MODIFY: 'modify', MODIFY_FINAL: 'modify', CANCEL: 'cancel' };\n"
+            + "var HookStrategy = { DEFAULT: 'pass', MODIFY: 'modify', MODIFY_FINAL: 'modify_final', CANCEL: 'cancel' };\n"
             + "function HookResult(a, b) {\n"
-            + "  if (a && a.__py_kw) { return { action: a.strategy || 'pass', text: a.text || (a.params ? a.params.message : null) }; }\n"
-            + "  return { action: a || 'pass', text: b && b.message !== undefined ? b.message : (typeof b === 'string' ? b : null) };\n"
+            + "  var kw = a && a.__py_kw, p = (kw ? a.params : b) || {}, o = kw ? a : p;\n"
+            + "  return { action: (kw ? a.strategy : a) || 'pass', text: (kw && a.text) || p.message || (typeof b === 'string' ? b : null),\n"
+            + "    parseMode: o.parseMode || p.parseMode, entities: o.entities || p.entities, code: o.code || p.code, quote: o.quote || p.quote };\n"
             + "}\n"
             + "function __py_kw_arg(args, positionalKeys) {\n"
             + "  var out = {};\n"
@@ -1474,6 +1547,7 @@ public final class LotusPythonTranspiler {
             + "function Header() { var o = __py_kw_arg(arguments, ['text']); return { type: 'header', title: o.text || o.title || '' }; }\n"
             + "function Switch() { var o = __py_kw_arg(arguments, ['key', 'text', 'default', 'subtext', 'on_change']); var cb = typeof o.on_change === 'function' ? __lotus_reg_cb(o.on_change, null) : ''; return { type: 'switch', key: o.key || '', title: o.text || o.title || '', subtitle: o.subtext || o.subtitle || '', default: o.default !== undefined ? o.default : false, onChange: cb }; }\n"
             + "function Input() { var o = __py_kw_arg(arguments, ['key', 'text', 'default', 'subtext', 'on_change']); var cb = typeof o.on_change === 'function' ? __lotus_reg_cb(o.on_change, null) : ''; return { type: 'input', key: o.key || '', title: o.text || o.title || '', subtitle: o.subtext || o.subtitle || '', default: o.default !== undefined ? String(o.default) : '', onChange: cb }; }\n"
+            + "function EditText() { return Input.apply(null, arguments); }\n"
             + "function Selector() { var o = __py_kw_arg(arguments, ['key', 'text', 'default', 'items', 'on_change']); var cb = typeof o.on_change === 'function' ? __lotus_reg_cb(o.on_change, null) : ''; return { type: 'selector', key: o.key || '', title: o.text || o.title || '', subtitle: o.subtext || o.subtitle || '', default: o.default !== undefined ? String(o.default) : '0', options: o.items || o.options || [], onChange: cb }; }\n"
             + "function Text() { var o = __py_kw_arg(arguments, ['text', 'subtext']); return { type: 'text', title: o.text || o.title || '', subtitle: o.subtext || o.subtitle || '' }; }\n"
             + "function Divider() { var o = __py_kw_arg(arguments, ['text']); return { type: 'divider', subtitle: o.text || o.subtitle || '' }; }\n"
@@ -1486,11 +1560,9 @@ public final class LotusPythonTranspiler {
             + "var XC_MethodHook = MethodHook;\n"
             + "var XposedHook = MethodHook;\n"
             + "function find_class(name) {\n"
-            + "  var n = String(name || '');\n"
-            + "  if (!n) return null;\n"
-            + "  return { __java_class: n, getName: function() { return n; } };\n"
+            + "  throw new Error('Java reflection (find_class) is blocked. Use lotus.getDeviceInfo() with device_info permission.');\n"
             + "}\n"
-            + "function BasePlugin() {}\n"
+            + "function BasePlugin() { this.id = typeof __id__ === 'string' ? __id__ : ''; this.name = typeof __name__ === 'string' ? __name__ : this.id; }\n"
             + "BasePlugin.prototype.get_setting = function(key, def) { if (typeof def === 'boolean') return lotus.get_bool(key, def); if (typeof def === 'number') return lotus.get_int(key, def); return lotus.get_setting(key, def === undefined ? '' : def); };\n"
             + "BasePlugin.prototype.set_setting = function(key, val, kw) {\n"
             + "  lotus.set_setting(key, val);\n"
@@ -1538,6 +1610,17 @@ public final class LotusPythonTranspiler {
             + "BasePlugin.prototype.append_draft = function(txt) { lotus.append_draft(txt); };\n"
             + "BasePlugin.prototype.send_message = function(a, b) { if (b === undefined) { send_message(a); } else { lotus.send_message(a, b); } };\n"
             + "BasePlugin.prototype.add_on_send_message_hook = function() {};\n"
+            + "function __sendHook(fn, msg) {\n"
+            + "  var params = {message:msg.text, peer:msg.dialogId, isCaption:msg.isCaption};\n"
+            + "  if (msg.isCaption) params.caption = msg.text;\n"
+            + "  var r = __withAccount(msg.account, function(){return fn(msg.account, params);});\n"
+            + "  if (msg.isCaption && params.caption !== msg.text) {\n"
+            + "    params.message = params.caption;\n"
+            + "    if (r && r.action !== 'cancel') r.text = params.caption;\n"
+            + "  }\n"
+            + "  if (r && r.action) return r;\n"
+            + "  if (params.message !== msg.text) return HookResult('modify', params);\n"
+            + "}\n"
             + "function __py_register_class(inst) {\n"
             + "  var proto = Object.getPrototypeOf(inst);\n"
             + "  Object.getOwnPropertyNames(proto).forEach(function(k) {\n"
@@ -1552,13 +1635,10 @@ public final class LotusPythonTranspiler {
             + "  else if (typeof inst.on_unload === 'function') bridge.onUnload = function() { return inst.on_unload(); };\n"
             + "  if (typeof inst.create_settings === 'function') bridge.settings = function() { return inst.create_settings(); };\n"
             + "  else if (typeof inst.settings === 'function') bridge.settings = function() { return inst.settings(); };\n"
-            + "  if (typeof inst.on_command === 'function') bridge.onCommand = function(cmd) { return inst.on_command(cmd); };\n"
+            + "  if (typeof inst.on_command === 'function') bridge.onCommand = function(cmd) { return inst.on_command.length >= 2 ? inst.on_command(cmd.name, cmd.args, cmd) : inst.on_command(cmd); };\n"
             + "  if (typeof inst.on_send_message_hook === 'function') {\n"
             + "    bridge.onSendMessage = function(msg) {\n"
-            + "      var params = { message: msg.text, peer: msg.dialogId, isCaption: msg.isCaption };\n"
-            + "      var r = inst.on_send_message_hook(msg.account, params);\n"
-            + "      if (r && r.action) return r;\n"
-            + "      if (params.message !== msg.text) return { action: 'modify', text: params.message };\n"
+            + "      return __sendHook(inst.on_send_message_hook, msg);\n"
             + "    };\n"
             + "  } else if (typeof inst.on_send_message === 'function') {\n"
             + "    bridge.onSendMessage = function(msg) { return inst.on_send_message(msg); };\n"
@@ -1579,10 +1659,7 @@ public final class LotusPythonTranspiler {
             + "  if (fns.on_command) bridge.onCommand = fns.on_command;\n"
             + "  if (fns.on_send_message_hook) {\n"
             + "    bridge.onSendMessage = function(msg) {\n"
-            + "      var params = { message: msg.text, peer: msg.dialogId, isCaption: msg.isCaption };\n"
-            + "      var r = fns.on_send_message_hook(msg.account, params);\n"
-            + "      if (r && r.action) return r;\n"
-            + "      if (params.message !== msg.text) return { action: 'modify', text: params.message };\n"
+            + "      return __sendHook(fns.on_send_message_hook, msg);\n"
             + "    };\n"
             + "  } else if (fns.on_send_message) {\n"
             + "    bridge.onSendMessage = fns.on_send_message;\n"

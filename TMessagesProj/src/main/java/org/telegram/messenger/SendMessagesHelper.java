@@ -4505,9 +4505,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 if (hookRes.action == org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult.Action.MODIFY && hookRes.newText != null) {
                     message = hookRes.newText;
                     sendMessageParams.message = message;
-                    if (sendMessageParams.entities != null) {
-                        sendMessageParams.entities = null;
-                    }
+                    sendMessageParams.entities = hookRes.entities;
                 }
             } else if (!TextUtils.isEmpty(caption)) {
                 org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult hookRes =
@@ -4519,9 +4517,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 if (hookRes.action == org.telegram.utils.lotus.plugins.LotusPluginModels.OutgoingHookResult.Action.MODIFY && hookRes.newText != null) {
                     caption = hookRes.newText;
                     sendMessageParams.caption = caption;
-                    if (sendMessageParams.entities != null) {
-                        sendMessageParams.entities = null;
-                    }
+                    sendMessageParams.entities = hookRes.entities;
                 }
             }
         }

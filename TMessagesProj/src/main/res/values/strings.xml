@@ -12669,6 +12669,14 @@
     <string name="LotusPluginUninstall">Uninstall Plugin</string>
     <string name="LotusPluginUninstallConfirm">Uninstall plugin</string>
     <string name="LotusCopyId">Copy ID</string>
+    <string name="LotusPluginDeviceInfo">Device model, OS, memory and battery</string>
+    <string name="LotusPluginNetworkInfo">Telegram connection state, data center and latency</string>
+    <string name="LotusPluginManageMessages">Edit and delete your outgoing messages</string>
+    <string name="LotusPluginReviewSingle">Install this plugin separately to review its permissions.</string>
+    <string name="LotusPythonModeHint">Full Python has app privileges. Select a mode at installation.</string>
+    <string name="LotusPythonTrust">Python runs with full app privileges and can read account data, files and messages or use the network without the listed permissions. Only approve code you trust. Limited mode translates a subset of Python to JS.</string>
+    <string name="LotusPythonTrusted">Trust code</string>
+    <string name="LotusPythonLimited">Limited JS</string>
     <string name="LotusPluginPermCommands">Chat commands (.cmd)</string>
     <string name="LotusPluginPermSend">Send &amp; transform outgoing messages</string>
     <string name="LotusPluginPermRead">Read incoming messages (background)</string>

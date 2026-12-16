@@ -85,7 +85,7 @@ public class LotusPluginDocsActivity extends BaseFragment {
         // Hero Banner
         LinearLayout hero = makeCard(context, ColorUtils.blendARGB(cardBgColor, accent, isDark ? 0.16f : 0.10f), accent);
         TextView heroBadge = new TextView(context);
-        heroBadge.setText("PYTHON (.plugin / .py)  ·  JAVASCRIPT (.lplugin)");
+        heroBadge.setText("BasePlugin  ·  QuickJS-NG");
         heroBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
         heroBadge.setTypeface(AndroidUtilities.bold());
         heroBadge.setTextColor(accent);
@@ -103,10 +103,10 @@ public class LotusPluginDocsActivity extends BaseFragment {
 
         TextView heroSub = new TextView(context);
         heroSub.setText(ru
-                ? "Поддерживаются плагины на Python (совместимы с форматом BasePlugin из exteraGram) и JS. "
+                ? "JS-плагины работают на QuickJS-NG с async/await. Для доверенных .plugin доступен CPython 3.11 с частью API exteraGram. У него полные права клиента. В ограниченном режиме Python переводится в JS. "
                 + "Плагины могут задавать свою картинку/логотип, добавлять кнопки в шапку чата, пункты в меню чата, "
                 + "сообщений и профиля, менять текст в поле ввода, показывать окна и перехватывать отправку сообщений."
-                : "Supports Python (exteraGram BasePlugin-compatible) and JS plugins. "
+                : "JS plugins run on QuickJS-NG with async/await. Trusted .plugin files can run on CPython 3.11 with partial exteraGram support and full app privileges. Limited mode translates Python to JS. "
                 + "Plugins can set custom images/logos, add buttons to the chat top bar, inject chat/message/profile menu items, "
                 + "edit the chat input field, show interactive dialogs, and hook outgoing/incoming messages.");
         heroSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
@@ -143,12 +143,12 @@ public class LotusPluginDocsActivity extends BaseFragment {
         addSectionCard(content, context, cardBgColor, textPrimary, textSecondary, accent, isDark,
                 ru ? "1. Как загрузить свой .plugin файл" : "1. How to Load a .plugin File",
                 ru
-                        ? "• Способ 1 (самый быстрый): в разделе «Плагины» нажмите «Загрузить файл (.plugin / .py / .lplugin)» и выберите файл с телефона — он установится и включится сразу.\n\n"
+                        ? "• Способ 1 (самый быстрый): в разделе «Плагины» нажмите «Загрузить файл (.plugin / .py / .lplugin)» и выберите файл с телефона и проверьте запрошенные разрешения.\n\n"
                         + "• Способ 2 (через папку — просто закинул и перезашёл): скопируйте файл .plugin в папку:\n"
                         + dropInPath + "\n"
                         + "Затем перезапустите клиент (или откройте «Плагины») — плагин автоматически подхватится и заработает!\n\n"
                         + "• Способ 3: встроенный редактор кода с мгновенной горячей перезагрузкой (Hot Reload) или тап по файлу .plugin в любом чате."
-                        : "• Method 1 (instant): in Plugins tap «Upload File (.plugin / .py / .lplugin)» and pick your file — it installs and enables right away.\n\n"
+                        : "• Method 1 (instant): in Plugins tap «Upload File (.plugin / .py / .lplugin)» and pick your file and review the permissions.\n\n"
                         + "• Method 2 (auto-load drop-in folder): copy your .plugin file into:\n"
                         + dropInPath + "\n"
                         + "Restart the app (or open Plugins) — it is discovered, imported, and activated automatically!\n\n"
@@ -379,6 +379,22 @@ public class LotusPluginDocsActivity extends BaseFragment {
                         + "Safety: Telegram auth keys and filesystem access are strictly blocked. "
                         + "Crash-Guard automatically disables any plugin that hangs (>220ms on UI) or throws 3 errors in a row.",
                 null, null, null);
+
+        addSectionCard(content, context, cardBgColor, textPrimary, textSecondary, accent, isDark,
+                "Plugin API v3",
+                ru ? "Для .xfetch достаточно commands и device_info. В onCommand поле cmd.name содержит имя без точки. Команда выполняется до onSendMessage.\n"
+                        + "В modify, sendMessage и editMessage доступны parseMode (markdown или html) и entities с позициями UTF-16. Для ответа укажи replyToMsgId.\n"
+                        + "getNetworkInfo() требует network_info. Для editMessage и deleteMessage нужно manage_messages. forwardMessage и sendMedia работают с сообщениями из кэша и требуют read_messages и send_messages. HTTP без колбэка возвращает Promise."
+                        : "For .xfetch declare commands and device_info. onCommand runs before onSendMessage and cmd.name omits the dot.\n"
+                        + "Use parseMode (markdown or html) or UTF-16 entities in modify, sendMessage and editMessage. Use replyToMsgId to reply.\n"
+                        + "getNetworkInfo() requires network_info. editMessage and deleteMessage require manage_messages. forwardMessage and sendMedia use cached messages with read_messages and send_messages. HTTP without a callback returns a Promise.",
+                "// @id lotus_xfetch_example\n// @name XFetch Example\n// @minApi 3\n// @targetApi 3\n"
+                        + "// @permissions commands, device_info\n"
+                        + "registerPlugin({\n  onCommand: function(cmd) {\n"
+                        + "    if (cmd.name !== 'xfetch') return;\n"
+                        + "    var d = lotus.getDeviceInfo();\n"
+                        + "    return {action:'modify', parseMode:'markdown', text: '> ' + d.manufacturer + ' ' + d.model + '\\n```text\\nAndroid ' + d.androidVersion + '\\nRAM ' + d.ramUsedMb + '/' + d.ramTotalMb + ' MiB\\n```'};\n  }\n});",
+                ru ? "Копировать пример .xfetch" : "Copy .xfetch example", null);
 
         // API v2 Additions Card
         addSectionCard(content, context, cardBgColor, textPrimary, textSecondary, accent, isDark,

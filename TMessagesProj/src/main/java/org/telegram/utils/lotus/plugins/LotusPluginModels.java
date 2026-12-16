@@ -18,7 +18,10 @@ import java.util.Locale;
  */
 public final class LotusPluginModels {
 
-    public static final int CURRENT_API_VERSION = 2;
+    public static final int CURRENT_API_VERSION = 3;
+    public static final String PERM_DEVICE_INFO = "device_info";
+    public static final String PERM_NETWORK_INFO = "network_info";
+    public static final String PERM_MANAGE_MESSAGES = "manage_messages";
 
     public static final String PERM_COMMANDS = "commands";
     public static final String PERM_SEND_MESSAGES = "send_messages";
@@ -88,6 +91,12 @@ public final class LotusPluginModels {
 
     public static PermissionInfo describePermission(@NonNull String perm) {
         switch (perm.toLowerCase(Locale.US).trim()) {
+            case PERM_DEVICE_INFO:
+                return new PermissionInfo(PERM_DEVICE_INFO, LocaleController.getString(R.string.LotusPluginDeviceInfo), RiskLevel.MEDIUM, 0xFFF59E0B);
+            case PERM_NETWORK_INFO:
+                return new PermissionInfo(PERM_NETWORK_INFO, LocaleController.getString(R.string.LotusPluginNetworkInfo), RiskLevel.MEDIUM, 0xFFF59E0B);
+            case PERM_MANAGE_MESSAGES:
+                return new PermissionInfo(PERM_MANAGE_MESSAGES, LocaleController.getString(R.string.LotusPluginManageMessages), RiskLevel.HIGH, 0xFFEF4444);
             case PERM_COMMANDS:
                 return new PermissionInfo(PERM_COMMANDS, LocaleController.getString(R.string.LotusPluginPermCommands), RiskLevel.LOW, 0xFF5D7DF5);
             case PERM_SEND_MESSAGES:
@@ -230,7 +239,7 @@ public final class LotusPluginModels {
         @NonNull public final String description;
         @NonNull public final String icon;
         public final int accentColor;
-        public final int minApiVersion;
+        public final int minApiVersion, targetApiVersion;
         @NonNull public final PluginLanguage language;
         @NonNull public final List<String> permissions;
         @Nullable public final File sourceFile;
@@ -244,7 +253,7 @@ public final class LotusPluginModels {
                 @NonNull String description,
                 @NonNull String icon,
                 int accentColor,
-                int minApiVersion,
+                int minApiVersion, int targetApiVersion,
                 @NonNull PluginLanguage language,
                 @NonNull List<String> permissions,
                 @Nullable File sourceFile,
@@ -258,6 +267,7 @@ public final class LotusPluginModels {
             this.icon = icon;
             this.accentColor = accentColor;
             this.minApiVersion = minApiVersion;
+            this.targetApiVersion = targetApiVersion;
             this.language = language;
             this.permissions = Collections.unmodifiableList(new ArrayList<>(permissions));
             this.sourceFile = sourceFile;
@@ -585,10 +595,23 @@ public final class LotusPluginModels {
 
         @NonNull public final Action action;
         @Nullable public final String newText;
+        public final boolean stopPropagation;
+
+        @Nullable public final java.util.ArrayList<org.telegram.tgnet.TLRPC.MessageEntity> entities;
 
         public OutgoingHookResult(@NonNull Action action, @Nullable String newText) {
+            this(action, newText, null);
+        }
+
+        public OutgoingHookResult(Action action, String newText, java.util.ArrayList<org.telegram.tgnet.TLRPC.MessageEntity> entities) {
+            this(action, newText, entities, false);
+        }
+
+        public OutgoingHookResult(Action action, String newText, java.util.ArrayList<org.telegram.tgnet.TLRPC.MessageEntity> entities, boolean stopPropagation) {
+            this.stopPropagation = stopPropagation;
             this.action = action;
             this.newText = newText;
+            this.entities = entities;
         }
 
         public static OutgoingHookResult modify(@NonNull String text) {
@@ -610,6 +633,7 @@ public final class LotusPluginModels {
 
     public static final class PluginRecord {
         private static final int MAX_LOGS = 80;
+        final java.util.TreeMap<Integer, Integer> pythonLines = new java.util.TreeMap<>();
 
         @NonNull public PluginMeta meta;
         public volatile boolean enabled;

@@ -807,6 +807,11 @@ public class LotusPluginsActivity extends UniversalFragment implements Notificat
                 String displayName = queryDisplayName(ctx, uri);
                 File virtualFile = !TextUtils.isEmpty(displayName) ? new File(displayName) : null;
                 PluginMeta meta = LotusPluginEngine.parseMetadata(source, virtualFile);
+                LotusPluginEngine.validateSource(source, meta);
+                if (LotusPluginEngine.needsReview(meta)) {
+                    lastError = getString(R.string.LotusPluginReviewSingle);
+                    continue;
+                }
 
                 if (meta.language == LotusPluginModels.PluginLanguage.PYTHON && !source.contains("__id__") && !TextUtils.isEmpty(displayName)) {
                     source = "__id__ = \"" + meta.id + "\"\n__name__ = \"" + meta.name + "\"\n" + source;
