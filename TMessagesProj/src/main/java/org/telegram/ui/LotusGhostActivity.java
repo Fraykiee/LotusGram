@@ -46,6 +46,7 @@ public class LotusGhostActivity extends UniversalFragment implements Notificatio
 
     @Override
     public boolean onFragmentCreate() {
+        selectedScope = GhostController.getInstance().resolveEffectiveScope(currentAccount);
         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.lotusGhostUpdated);
         return super.onFragmentCreate();
     }

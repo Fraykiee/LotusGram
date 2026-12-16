@@ -64,6 +64,7 @@ public final class GhostController {
 
     private static final class ScopeState {
         final boolean useCustom;
+        final boolean master;
         final boolean[] options;
         final boolean[] locked;
         final int activeCount;
@@ -74,6 +75,7 @@ public final class GhostController {
 
         ScopeState(
                 boolean useCustom,
+                boolean master,
                 boolean[] options,
                 boolean[] locked,
                 int activeCount,
@@ -83,6 +85,7 @@ public final class GhostController {
                 boolean suggestStories
         ) {
             this.useCustom = useCustom;
+            this.master = master;
             this.options = options;
             this.locked = locked;
             this.activeCount = activeCount;
@@ -157,7 +160,18 @@ public final class GhostController {
             silentMode = SilentMode.NEVER;
         }
         boolean suggestStories = prefs.getBoolean(scopedKey(scope, "suggest_stories"), true);
-        return new ScopeState(useCustom, options, locked, active, readOnActions, scheduledSend, silentMode, suggestStories);
+        // Old installs only stored individual options. A single story preference
+        // must not implicitly enable automatic scheduling or the master switch.
+        boolean allUnlocked = true;
+        boolean anyUnlocked = false;
+        for (int i = 0; i < OPTION_COUNT; i++) {
+            if (!locked[i]) {
+                anyUnlocked = true;
+                allUnlocked &= options[i];
+            }
+        }
+        boolean master = prefs.getBoolean(scopedKey(scope, "master"), allUnlocked && anyUnlocked);
+        return new ScopeState(useCustom, master && active > 0, options, locked, active, readOnActions, scheduledSend, silentMode, suggestStories);
     }
 
     private void refreshScopeState(int scope) {
@@ -175,8 +189,9 @@ public final class GhostController {
                 return state;
             }
             state = readScopeStateFromPrefs(scope);
-            scopeStates.set(slot, state);
-            return state;
+            // A background reader must not overwrite a newer UI toggle.
+            if (scopeStates.compareAndSet(slot, null, state)) return state;
+            return scopeStates.get(slot);
         }
         return readScopeStateFromPrefs(scope);
     }
@@ -241,6 +256,7 @@ public final class GhostController {
                 editor.putBoolean(scopedKey(account, option.key), getOption(SCOPE_GLOBAL, option));
                 editor.putBoolean(scopedKey(account, option.key + "_lock"), isOptionLocked(SCOPE_GLOBAL, option));
             }
+            editor.putBoolean(scopedKey(account, "master"), isGhostMasterEnabled(SCOPE_GLOBAL));
             editor.putBoolean(scopedKey(account, "read_on_actions"), getReadOnActions(SCOPE_GLOBAL));
             editor.putBoolean(scopedKey(account, "scheduled_send"), getUseScheduledSend(SCOPE_GLOBAL));
             editor.putString(scopedKey(account, "silent_mode"), getSendSilentMode(SCOPE_GLOBAL).name());
@@ -269,7 +285,10 @@ public final class GhostController {
     }
 
     public void setOption(int scope, Option option, boolean value) {
-        prefs.edit().putBoolean(scopedKey(scope, option.key), value).apply();
+        ScopeState before = getScopeState(scope);
+        boolean lastOff = !value && before.options[option.ordinal()] && before.activeCount == 1;
+        prefs.edit().putBoolean(scopedKey(scope, option.key), value)
+                .putBoolean(scopedKey(scope, "master"), before.master && !lastOff).apply();
         refreshScopeState(scope);
         onGhostStateChanged(scope);
     }
@@ -286,7 +305,8 @@ public final class GhostController {
 
     public boolean toggleOptionLocked(int scope, Option option) {
         boolean next = !isOptionLocked(scope, option);
-        prefs.edit().putBoolean(scopedKey(scope, option.key + "_lock"), next).apply();
+        prefs.edit().putBoolean(scopedKey(scope, option.key + "_lock"), next)
+                .putBoolean(scopedKey(scope, "master"), isGhostMasterEnabled(scope)).apply();
         refreshScopeState(scope);
         notifyChanged();
         return next;
@@ -297,12 +317,13 @@ public final class GhostController {
     }
 
     public boolean isGhostMasterEnabled(int scope) {
-        return getScopeState(scope).activeCount > 0;
+        return getScopeState(scope).master;
     }
 
     public void setGhostMasterEnabled(int scope, boolean enabled) {
         SharedPreferences.Editor editor = prefs.edit();
         ScopeState state = getScopeState(scope);
+        editor.putBoolean(scopedKey(scope, "master"), enabled);
         for (int i = 0; i < OPTION_COUNT; i++) {
             if (!state.locked[i]) {
                 editor.putBoolean(scopedKey(scope, ALL_OPTIONS[i].key), enabled);

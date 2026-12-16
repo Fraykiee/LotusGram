@@ -296,7 +296,7 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
         GhostController gc = GhostController.getInstance();
         int scope = gc.resolveEffectiveScope(currentAccount);
         int activeGhost = gc.getActiveCount(scope);
-        boolean ghostOn = activeGhost > 0;
+        boolean ghostOn = gc.isGhostMasterEnabled(scope);
         SpyController spy = SpyController.getInstance();
         boolean spyOn = spy.isSaveDeletedMessages() || spy.isSaveEditHistory();
         FilterController fc = FilterController.getInstance();

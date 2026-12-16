@@ -934,6 +934,19 @@ public class ChatActivity extends BaseFragment implements
     private boolean firstLoading = true;
     private boolean chatWasReset;
     private boolean firstUnreadSent;
+    private int reconciledReadTop;
+    private boolean readReceiptsBlocked;
+    private boolean retryVisibleRead;
+
+    private void refreshVisibleReads() {
+        if (chatListView == null || chatMode != MODE_DEFAULT) return;
+        chatListView.post(() -> {
+            if (isFullyVisible && !paused && chatListView != null && chatListView.isAttachedToWindow()
+                    && chatListView.hasWindowFocus() && !BaseFragment.hasSheets(this)) {
+                updateMessagesVisiblePart(false);
+            }
+        });
+    }
     private int loadsCount;
     private int last_message_id = 0;
     private long mergeDialogId;
@@ -3048,6 +3061,8 @@ public class ChatActivity extends BaseFragment implements
             .add(NotificationCenter.animatedEmojiDocumentLoaded)
             .add(NotificationCenter.replaceMessagesObjects)
             .addGlobal(NotificationCenter.lotusMessagesMarkedDeleted)
+            .addGlobal(NotificationCenter.lotusGhostUpdated)
+            .addGlobal(NotificationCenter.screenStateChanged)
             .addGlobal(NotificationCenter.lotusFiltersUpdated)
             .addGlobal(NotificationCenter.lotusBadgesUpdated)
             .add(NotificationCenter.notificationsSettingsUpdated)
@@ -17656,6 +17671,22 @@ public class ChatActivity extends BaseFragment implements
         invalidateChatListViewTopPadding();
         if (!firstLoading && !paused && !inPreviewMode && (chatMode == 0 || chatMode == MODE_SUGGESTIONS) && ApplicationLoader.isScreenOn) {
             int scheduledRead = 0;
+            // A re-opened private chat can have locally read rows but a nonzero
+            // dialog counter. Only reconcile when the actual latest row is visible.
+            if (isFullyVisible && currentEncryptedChat == null && currentUser != null
+                    && chatMode == MODE_DEFAULT && threadId == 0 && maxVisibleMessageObject != null
+                    && maxVisibleMessageObject.getId() > 0 && reconciledReadTop != maxVisibleMessageObject.getId()
+                    && chatListView.hasWindowFocus() && !BaseFragment.hasSheets(this)
+                    && !org.telegram.utils.lotus.GhostController.getInstance().isDontReadMessages(currentAccount)) {
+                TLRPC.Dialog visibleDialog = getMessagesController().getDialog(dialog_id);
+                if (visibleDialog != null && (visibleDialog.unread_count > 0 || retryVisibleRead)
+                        && visibleDialog.top_message == maxVisibleMessageObject.getId()) {
+                    retryVisibleRead = false;
+                    reconciledReadTop = visibleDialog.top_message;
+                    maxPositiveUnreadId = Math.max(maxPositiveUnreadId, reconciledReadTop);
+                    maxUnreadDate = Math.max(maxUnreadDate, maxVisibleMessageObject.messageOwner.date);
+                }
+            }
             if ((maxPositiveUnreadId != Integer.MIN_VALUE || maxNegativeUnreadId != Integer.MAX_VALUE)) {
                 int counterDecrement = 0;
                 for (int a = 0; a < messages.size(); a++) {
@@ -23598,6 +23629,15 @@ public class ChatActivity extends BaseFragment implements
             loadSendAsPeers(true);
         } else if (id == NotificationCenter.didLoadSponsoredMessages) {
             addSponsoredMessages(true);
+        } else if (id == NotificationCenter.lotusGhostUpdated || id == NotificationCenter.screenStateChanged) {
+            boolean blocked = org.telegram.utils.lotus.GhostController.getInstance().isDontReadMessages(currentAccount);
+            if (readReceiptsBlocked && !blocked) {
+                // Rows may already be locally read even though no receipt was sent.
+                retryVisibleRead = true;
+                reconciledReadTop = 0;
+            }
+            readReceiptsBlocked = blocked;
+            if (ApplicationLoader.isScreenOn && !blocked) refreshVisibleReads();
         } else if (id == NotificationCenter.lotusMessagesMarkedDeleted) {
             if (chatListView != null) {
                 boolean anyUpdated = false;
@@ -28821,6 +28861,7 @@ public class ChatActivity extends BaseFragment implements
     public void onBecomeFullyVisible() {
         isFullyVisible = true;
         super.onBecomeFullyVisible();
+        refreshVisibleReads();
         if (showCloseChatDialogLater) {
             showDialog(closeChatDialog);
         }
@@ -31623,6 +31664,9 @@ public class ChatActivity extends BaseFragment implements
         super.onResume();
         checkShowBlur(false);
         activityResumeTime = System.currentTimeMillis();
+        readReceiptsBlocked = org.telegram.utils.lotus.GhostController.getInstance().isDontReadMessages(currentAccount);
+        reconciledReadTop = 0;
+        refreshVisibleReads();
         if (wasPaused && currentUser != null && currentUser.bot && chatMode == MODE_DEFAULT) {
             // the chat was kept open (back stack, app in background): the bot's description is not pushed by the server
             getMessagesController().reloadFullUserIfOutdated(currentUser, classGuid, 5000);

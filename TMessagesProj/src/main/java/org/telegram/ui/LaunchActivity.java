@@ -435,10 +435,13 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         ApplicationLoader.postInitApplication();
         AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
         currentAccount = UserConfig.selectedAccount;
+        // Start stealth before resuming the account, but never replay the shortcut
+        // when Android recreates the activity or restores a task from Recents.
         if (getIntent() != null && "lotus_enter_ghost".equals(getIntent().getAction())) {
-            org.telegram.utils.lotus.GhostController gc = org.telegram.utils.lotus.GhostController.getInstance();
-            int scope = gc.resolveEffectiveScope(currentAccount);
-            gc.setGhostMasterEnabled(scope, true);
+            if (savedInstanceState == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+                enterLotusGhost();
+            }
+            getIntent().setAction(null);
         }
         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
             registerDebugThemeReceiver();
@@ -2966,16 +2969,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     open_settings = 1;
                 } else if (intent.getAction().equals("new_dialog")) {
                     open_new_dialog = 1;
-                } else if (intent.getAction().equals("lotus_enter_ghost")) {
-                    org.telegram.utils.lotus.GhostController gc = org.telegram.utils.lotus.GhostController.getInstance();
-                    int scope = gc.resolveEffectiveScope(currentAccount);
-                    gc.setGhostMasterEnabled(scope, true);
-                    AndroidUtilities.runOnUIThread(() -> {
-                        try {
-                            android.widget.Toast.makeText(LaunchActivity.this, LocaleController.getString(R.string.LotusGhostEnteredToast), android.widget.Toast.LENGTH_SHORT).show();
-                        } catch (Throwable ignore) {
-                        }
-                    }, 300);
+                } else if (intent.getAction().equals("lotus_enter_ghost")
+                        && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+                    enterLotusGhost();
                 } else if (intent.getAction().startsWith("com.tmessages.openchat")) {
 //                    Integer chatIdInt = intent.getIntExtra("chatId", 0);
                     long chatId = intent.getLongExtra("chatId", 0);
@@ -6332,6 +6328,17 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         navigateToPremiumGiftCallback = val;
     }
 
+    private void enterLotusGhost() {
+        GhostController controller = GhostController.getInstance();
+        controller.setGhostMasterEnabled(controller.resolveEffectiveScope(currentAccount), true);
+        AndroidUtilities.runOnUIThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                android.widget.Toast.makeText(this, LocaleController.getString(R.string.LotusGhostEnteredToast),
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }, 300);
+    }
+
     @Override
     public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -7272,6 +7279,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     @Override
     protected void onResume() {
         super.onResume();
+        // A missed SCREEN_ON broadcast otherwise prevents reads until a process restart.
+        android.os.PowerManager powerManager = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (powerManager != null) ApplicationLoader.isScreenOn = powerManager.isInteractive();
         WidgetMedia.onAppPaused(false);
         isResumed = true;
         AndroidUtilities.setPreferredMaxRefreshRate(getWindow());
