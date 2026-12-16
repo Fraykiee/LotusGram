@@ -845,6 +845,7 @@
     <string name="LotusPluginShareFile">Поделиться файлом плагина</string>
     <string name="LotusPluginUninstall">Удалить плагин</string>
     <string name="LotusPluginUninstallConfirm">Удалить плагин</string>
+    <string name="LotusCopyId">Копировать ID</string>
     <string name="LotusPluginPermCommands">Команды в чате (.cmd)</string>
     <string name="LotusPluginPermSend">Отправка и изменение исходящих сообщений</string>
     <string name="LotusPluginPermRead">Чтение входящих сообщений (в фоне)</string>

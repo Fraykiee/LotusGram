@@ -12668,6 +12668,7 @@
     <string name="LotusPluginShareFile">Share Plugin File</string>
     <string name="LotusPluginUninstall">Uninstall Plugin</string>
     <string name="LotusPluginUninstallConfirm">Uninstall plugin</string>
+    <string name="LotusCopyId">Copy ID</string>
     <string name="LotusPluginPermCommands">Chat commands (.cmd)</string>
     <string name="LotusPluginPermSend">Send &amp; transform outgoing messages</string>
     <string name="LotusPluginPermRead">Read incoming messages (background)</string>

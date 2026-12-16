@@ -38922,7 +38922,7 @@ public class ChatActivity extends BaseFragment implements
         boolean noforwards = isPeerNoForwards() || (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.noforwards);
         if (url instanceof org.telegram.ui.Components.lotus.LotusPeerIdSpan) {
             if (cell != null) cell.resetPressedLink(-1);
-            ((org.telegram.ui.Components.lotus.LotusPeerIdSpan) url).show(this, !noforwards);
+            showPeerIdMenu(cell, (org.telegram.ui.Components.lotus.LotusPeerIdSpan) url, !noforwards);
         } else if (url instanceof URLSpanMono) {
             if (!noforwards || getDialogId() == UserObject.VERIFY) {
                 ((URLSpanMono) url).copyToClipboard();
@@ -46955,6 +46955,44 @@ public class ChatActivity extends BaseFragment implements
         }), null, null, 0, getMessagesController().webFileDatacenterId, ConnectionsManager.ConnectionTypeGeneric, true);
         progress.onCancel(() -> getConnectionsManager().cancelRequest(reqId, true));
         progress.init();
+    }
+
+    private void showPeerIdMenu(ChatMessageCell cell, org.telegram.ui.Components.lotus.LotusPeerIdSpan link, boolean allowCopy) {
+        final MessageObject source = cell == null ? null : cell.getMessageObject();
+        final Browser.Progress progress = cell == null ? null : makeProgressForLink(cell, link);
+        if (progress != null) progress.init();
+        link.resolve(this, obj -> {
+            if (progress != null && progressDialogCurrent != progress) return;
+            if (progress != null) progress.end();
+            if (getParentActivity() == null || isPaused() || (cell != null && cell.getMessageObject() != source)) return;
+            final long did = obj instanceof TLRPC.User ? ((TLRPC.User) obj).id :
+                    obj instanceof TLRPC.Chat ? -((TLRPC.Chat) obj).id : 0;
+            final boolean channel = obj instanceof TLRPC.Chat && ChatObject.isChannelAndNotMegaGroup((TLRPC.Chat) obj);
+            final ItemOptions options = ItemOptions.makeOptions(this, cell, true);
+            final ScrimOptions dialog = new ScrimOptions(getContext(), themeDelegate);
+            options.setOnDismiss(dialog::dismissFast);
+            if (did != 0) {
+                options.add(channel ? R.drawable.msg_channel : R.drawable.msg_discussion,
+                        getString(channel ? R.string.ViewChannel : R.string.SendMessage), () -> presentFragment(ChatActivity.of(did)));
+            }
+            if (allowCopy) {
+                options.add(R.drawable.msg_copy, getString(R.string.LotusCopyId), () -> {
+                    dialog.dismiss();
+                    AndroidUtilities.addToClipboard(link.getNumber());
+                    BulletinFactory.of(this).createCopyBulletin(getString(R.string.LotusIdCopied)).show();
+                });
+            }
+            if (did != 0 || allowCopy) options.addGap();
+            if (did != 0) {
+                options.addProfile(obj, getString(did > 0 ? R.string.ViewProfile :
+                        channel ? R.string.ViewChannelProfile : R.string.ViewGroupProfile), () -> presentFragment(ProfileActivity.of(did)));
+            } else {
+                options.addText(getString(R.string.LotusPeerUnavailable), 13, dp(200));
+            }
+            dialog.setItemOptions(options);
+            if (cell != null) dialog.setScrim(cell, link, null);
+            showDialog(dialog);
+        });
     }
 
     public void didLongPressUsername(ChatMessageCell cell, CharacterStyle link, String username) {
