@@ -34,6 +34,10 @@ import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.FileLoader;
+import org.telegram.messenger.ImageLocation;
+import org.telegram.messenger.ImageReceiver;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.NotificationCenter;
@@ -186,6 +190,18 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
 
     private static volatile LotusMusicRpcController instance;
 
+    // Keep /update and /clear ordered even when a skip or pause races a slow request.
+    private final org.telegram.messenger.DispatchQueue writes = new org.telegram.messenger.DispatchQueue("LotusRpcWrites");
+    private final ConcurrentHashMap<Long, Boolean> fetching = new ConcurrentHashMap<>();
+    private volatile long publishGeneration;
+    private int retryAttempt;
+    private final Runnable retryPublish = () -> {
+        TrackInfo current = resolveActiveSelfTrack();
+        if (current != null && current.userId == getCurrentSelfUserId() && shouldPublishSelfTrack()) {
+            publishTrackAsync(current, true);
+        }
+    };
+
     private final ConcurrentHashMap<Long, CacheEntry> remoteCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Bitmap> coverMemoryCache = new ConcurrentHashMap<>();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -296,11 +312,13 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
 
     public void onSettingsChanged() {
         init();
+        LotusMediaRpcService.refresh(ApplicationLoader.applicationContext);
         if (!shouldPublishSelfTrack()) {
+            if (!SharedSettings.musicRpcEnabled.get()) selfExternalTrack = null;
             clearPublishedTrackAsync();
         } else {
             syncFromTelegramPlayer();
-            refreshSelfBroadcast(true);
+            if (selfTelegramTrack == null) refreshSelfBroadcast(true);
         }
     }
 
@@ -384,6 +402,19 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
             onExternalPlaybackStopped();
             return;
         }
+        // A stale Telegram session must not mask a newly active external player.
+        if (selfTelegramTrack != null) {
+            MediaController media = MediaController.getInstance();
+            MessageObject current = media.getPlayingMessageObject();
+            if (current == null || !current.isMusic() || media.isMessagePaused()) selfTelegramTrack = null;
+        }
+        TrackInfo previous = selfExternalTrack;
+        if (positionMs < 0 && previous != null && previous.userId == selfId
+                && previous.title.equals(title.trim()) && TextUtils.equals(previous.source, source)
+                && TextUtils.equals(previous.artist, artist == null ? "" : artist.trim())) {
+            positionMs = previous.getLivePositionMs();
+        }
+        positionMs = Math.max(0L, positionMs);
         selfExternalTrack = new TrackInfo(
                 selfId,
                 title.trim(),
@@ -397,6 +428,17 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 null,
                 artwork
         );
+        // A periodic confirmation renews the local TTL without postponing the network heartbeat.
+        if (sameTrack(previous, selfExternalTrack) && previous.isActive()
+                && (previous.localArtwork != null || artwork == null)
+                && Math.abs(previous.getLivePositionMs() - positionMs) < 2500L
+                && lastPublishedTrack != null && sameTrack(lastPublishedTrack, selfExternalTrack)) {
+            if (artwork == null && previous.localArtwork != null) {
+                selfExternalTrack = new TrackInfo(selfId, title.trim(), previous.artist, source, durationMs,
+                        positionMs, true, SystemClock.elapsedRealtime(), null, null, previous.localArtwork);
+            }
+            return;
+        }
         refreshSelfBroadcast(false);
     }
 
@@ -412,7 +454,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         if (selfTelegramTrack != null && selfTelegramTrack.isActive()) {
             return selfTelegramTrack;
         }
-        if (selfExternalTrack != null && selfExternalTrack.isActive()) {
+        if (selfExternalTrack != null && selfExternalTrack.userId == getCurrentSelfUserId() && selfExternalTrack.isActive()) {
             return selfExternalTrack;
         }
         return null;
@@ -424,12 +466,14 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         uiHandler.removeCallbacks(heartbeatRunnable);
 
         if (active != null && selfId > 0) {
-            remoteCache.put(selfId, new CacheEntry(active, SystemClock.elapsedRealtime()));
+            // Position updates should not discard cover/preview links already resolved by RPC.
+            remoteCache.put(selfId, new CacheEntry(withCachedLinks(active), SystemClock.elapsedRealtime()));
             final long notifyId = selfId;
             AndroidUtilities.runOnUIThread(() ->
                     NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMusicRpcUpdated, notifyId));
 
             boolean changed = forceNetwork
+                    || (lastPublishedTrack != null && lastPublishedTrack.userId != selfId)
                     || lastPublishedTrack == null
                     || !TextUtils.equals(lastPublishedTrack.title, active.title)
                     || !TextUtils.equals(lastPublishedTrack.artist, active.artist)
@@ -454,14 +498,22 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
     }
 
     private void publishTrackAsync(@NonNull TrackInfo track, boolean isHeartbeat) {
+        if (track.userId != getCurrentSelfUserId() || !shouldPublishSelfTrack()) return;
+        uiHandler.removeCallbacks(retryPublish);
+        if (!sameTrack(lastPublishedTrack, track)) retryAttempt = 0;
         lastPublishedTrack = track;
         lastPublishedAtElapsedMs = SystemClock.elapsedRealtime();
-        final long livePos = isHeartbeat ? track.getLivePositionMs() : track.positionMs;
-        Utilities.globalQueue.postRunnable(() -> {
+        final long generation = ++publishGeneration;
+        final long livePos = isHeartbeat || track == selfExternalTrack ? track.getLivePositionMs() : track.positionMs;
+        writes.postRunnable(() -> {
+            if (generation != publishGeneration) return;
             HttpURLConnection conn = null;
             try {
                 URL url = new URL(RPC_BASE_URL + "/update");
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "LotusGram/Android");
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(6000);
@@ -474,6 +526,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 body.put("title", track.title);
                 body.put("artist", track.artist);
                 body.put("source", track.source);
+                body.put("client_platform", "android");
                 body.put("duration_ms", track.durationMs);
                 body.put("position_ms", livePos);
                 body.put("playing", true);
@@ -483,9 +536,17 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                     os.write(bytes);
                 }
                 int code = conn.getResponseCode();
-                if (code == 200) {
+                if (code < 200 || code >= 300) {
+                    publishFailed(generation, "HTTP " + code, code == 408 || code == 429 || code >= 500);
+                    return;
+                }
+                if (code != 204) {
                     String respStr = readStream(conn.getInputStream());
-                    JSONObject resp = new JSONObject(respStr);
+                    JSONObject resp = TextUtils.isEmpty(respStr) ? new JSONObject() : new JSONObject(respStr);
+                    if (!resp.optBoolean("ok", true) || !resp.optBoolean("success", true)) {
+                        publishFailed(generation, "update rejected", false);
+                        return;
+                    }
                     String coverUrl = resp.isNull("cover_url") ? null : resp.optString("cover_url", null);
                     String previewUrl = resp.isNull("preview_url") ? null : resp.optString("preview_url", null);
                     if ((!TextUtils.isEmpty(coverUrl) && !"null".equals(coverUrl))
@@ -495,30 +556,53 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                                 track.durationMs, livePos, true, SystemClock.elapsedRealtime(),
                                 coverUrl, previewUrl, track.localArtwork
                         );
-                        remoteCache.put(track.userId, new CacheEntry(enriched, SystemClock.elapsedRealtime()));
-                        AndroidUtilities.runOnUIThread(() ->
-                                NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMusicRpcUpdated, track.userId));
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (generation != publishGeneration || track.userId != getCurrentSelfUserId() || !shouldPublishSelfTrack()
+                                    || !sameTrack(track, resolveActiveSelfTrack())) return;
+                            remoteCache.put(track.userId, new CacheEntry(enriched, SystemClock.elapsedRealtime()));
+                            NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMusicRpcUpdated, track.userId);
+                        });
                     }
                 }
-            } catch (Throwable ignore) {
+                uiHandler.post(() -> {
+                    if (generation == publishGeneration) retryAttempt = 0;
+                });
+            } catch (Exception error) {
+                publishFailed(generation, error.getClass().getSimpleName(), true);
             } finally {
                 if (conn != null) conn.disconnect();
             }
         });
     }
 
+    private void publishFailed(long generation, String reason, boolean transientError) {
+        FileLog.w("Lotus RPC update: " + reason);
+        uiHandler.post(() -> {
+            if (generation != publishGeneration || !transientError || retryAttempt >= 3) return;
+            uiHandler.removeCallbacks(retryPublish);
+            uiHandler.postDelayed(retryPublish, 2000L << retryAttempt++);
+        });
+    }
+
     private void clearPublishedTrackAsync() {
+        ++publishGeneration;
+        uiHandler.removeCallbacks(retryPublish);
+        uiHandler.removeCallbacks(heartbeatRunnable);
+        retryAttempt = 0;
         final long selfId = getCurrentSelfUserId();
         lastPublishedTrack = null;
         if (selfId <= 0) return;
         remoteCache.remove(selfId);
         AndroidUtilities.runOnUIThread(() ->
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMusicRpcUpdated, selfId));
-        Utilities.globalQueue.postRunnable(() -> {
+        writes.postRunnable(() -> {
             HttpURLConnection conn = null;
             try {
                 URL url = new URL(RPC_BASE_URL + "/clear");
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "LotusGram/Android");
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
@@ -531,12 +615,28 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(body.toString().getBytes(StandardCharsets.UTF_8));
                 }
-                conn.getResponseCode();
-            } catch (Throwable ignore) {
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) FileLog.w("Lotus RPC clear: HTTP " + status);
+            } catch (Exception error) {
+                FileLog.w("Lotus RPC clear: " + error.getClass().getSimpleName());
             } finally {
                 if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    private static boolean sameTrack(TrackInfo a, TrackInfo b) {
+        return a != null && b != null && a.userId == b.userId && a.title.equals(b.title)
+                && a.artist.equals(b.artist) && a.source.equals(b.source)
+                && (a.durationMs == 0 || b.durationMs == 0 || a.durationMs == b.durationMs);
+    }
+
+    private TrackInfo withCachedLinks(TrackInfo local) {
+        CacheEntry entry = remoteCache.get(local.userId);
+        TrackInfo cached = entry != null ? entry.track : null;
+        if (!sameTrack(local, cached) || (TextUtils.isEmpty(cached.coverUrl) && TextUtils.isEmpty(cached.previewUrl))) return local;
+        return new TrackInfo(local.userId, local.title, local.artist, local.source, local.durationMs,
+                local.positionMs, local.playing, local.fetchedElapsedMs, cached.coverUrl, cached.previewUrl, local.localArtwork);
     }
 
     @Nullable
@@ -545,17 +645,7 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         if (userId <= 0) return null;
         if (userId == getCurrentSelfUserId()) {
             TrackInfo local = shouldPublishSelfTrack() ? resolveActiveSelfTrack() : null;
-            if (local != null) {
-                CacheEntry ce = remoteCache.get(userId);
-                if (ce != null && ce.track != null && TextUtils.equals(ce.track.title, local.title)
-                        && TextUtils.equals(ce.track.artist, local.artist)
-                        && TextUtils.equals(ce.track.source, local.source)
-                        && (!TextUtils.isEmpty(ce.track.coverUrl) || !TextUtils.isEmpty(ce.track.previewUrl))) {
-                    return ce.track;
-                }
-                return local;
-            }
-            return null;
+            return local == null ? null : withCachedLinks(local);
         }
         CacheEntry entry = remoteCache.get(userId);
         if (entry != null && entry.track != null && entry.track.isActive()) {
@@ -565,6 +655,10 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
     }
 
     public void fetchTrack(long userId) {
+        fetchTrack(userId, false);
+    }
+
+    public void fetchTrack(long userId, boolean force) {
         init();
         if (userId <= 0) return;
         if (userId == getCurrentSelfUserId()) {
@@ -573,21 +667,30 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         }
         long now = SystemClock.elapsedRealtime();
         CacheEntry existing = remoteCache.get(userId);
-        if (existing != null && (now - existing.fetchedAtElapsedMs) < CACHE_TTL_MS) {
+        if (!force && existing != null && (now - existing.fetchedAtElapsedMs) < CACHE_TTL_MS) {
             return;
         }
+        if (fetching.putIfAbsent(userId, Boolean.TRUE) != null) return;
         Utilities.globalQueue.postRunnable(() -> {
             HttpURLConnection conn = null;
             TrackInfo parsed = null;
+            boolean received = false;
             try {
                 URL url = new URL(RPC_BASE_URL + "/" + userId);
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "LotusGram/Android");
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
-                if (conn.getResponseCode() == 200) {
+                int status = conn.getResponseCode();
+                if (status == 200) {
                     String raw = readStream(conn.getInputStream());
                     JSONObject obj = new JSONObject(raw);
+                    if (!obj.has("active") || obj.optLong("user_id", userId) != userId) {
+                        throw new org.json.JSONException("Invalid RPC response");
+                    }
                     if (obj.optBoolean("active", false)) {
                         String title = obj.optString("title", "");
                         String artist = obj.optString("artist", "");
@@ -611,21 +714,32 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                             );
                         }
                     }
+                    received = !obj.getBoolean("active") || parsed != null;
+                } else {
+                    FileLog.w("Lotus RPC fetch: HTTP " + status);
                 }
-            } catch (Throwable ignore) {
+            } catch (Exception error) {
+                FileLog.w("Lotus RPC fetch: " + error.getClass().getSimpleName());
             } finally {
                 if (conn != null) conn.disconnect();
+                final TrackInfo result = parsed;
+                final boolean valid = received;
+                uiHandler.post(() -> {
+                    fetching.remove(userId);
+                    if (userId == getCurrentSelfUserId()) return;
+                    // A transport error says nothing about playback. Keep good data until it expires.
+                    if (valid) remoteCache.put(userId, new CacheEntry(result, SystemClock.elapsedRealtime()));
+                    if (valid || (existing != null && existing.track != null && !existing.track.isActive())) {
+                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMusicRpcUpdated, userId);
+                    }
+                });
             }
-            final TrackInfo result = parsed;
-            remoteCache.put(userId, new CacheEntry(result, SystemClock.elapsedRealtime()));
-            AndroidUtilities.runOnUIThread(() ->
-                    NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMusicRpcUpdated, userId));
         });
     }
 
     private void loadCoverAsync(@NonNull String urlStr, @NonNull Utilities.Callback<Bitmap> callback) {
         Bitmap cached = coverMemoryCache.get(urlStr);
-        if (cached != null) {
+        if (cached != null && !cached.isRecycled()) {
             callback.run(cached);
             return;
         }
@@ -651,9 +765,9 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
                     coverMemoryCache.clear();
                 }
                 coverMemoryCache.put(urlStr, bmp);
-                final Bitmap finalBmp = bmp;
-                AndroidUtilities.runOnUIThread(() -> callback.run(finalBmp));
             }
+            final Bitmap finalBmp = bmp;
+            AndroidUtilities.runOnUIThread(() -> callback.run(finalBmp));
         });
     }
 
@@ -1512,25 +1626,73 @@ public final class LotusMusicRpcController implements NotificationCenter.Notific
         final Runnable tickToCancel = tickRunnable;
         final Bitmap[] artwork = {null};
         final String[] requestedCover = {null};
+        // Reuse the player's artwork loader. Keep the receiver alive until the
+        // binding is disposed so its bitmap cannot be recycled under the view.
+        ImageReceiver fallback = new ImageReceiver();
+        fallback.setCurrentAccount(fragment.getCurrentAccount());
+        final boolean[] fallbackStarted = {false};
+        Runnable loadFallback = () -> {
+            if (binding.disposed || artwork[0] != null || fallbackStarted[0]) return;
+            fallbackStarted[0] = true;
+            ImageLocation thumb = null;
+            MessageObject playing = MediaController.getInstance().getPlayingMessageObject();
+            if (isOwnTrack && "telegram".equals(track.source) && playing != null && playing.isMusic()
+                    && TextUtils.equals(track.title, playing.getMusicTitle() == null ? "" : playing.getMusicTitle().trim())
+                    && TextUtils.equals(track.artist, playing.getMusicAuthor() == null ? "" : playing.getMusicAuthor().trim())) {
+                TLRPC.Document document = playing.getDocument();
+                TLRPC.PhotoSize size = document == null ? null : FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 360);
+                if (size instanceof TLRPC.TL_photoSize || size instanceof TLRPC.TL_photoSizeProgressive) {
+                    thumb = ImageLocation.getForDocument(size, document);
+                }
+            } else {
+                playing = null;
+            }
+            fallback.setDelegate((receiver, set, small, cached) -> {
+                if (!binding.disposed && set && artwork[0] == null) bindBitmap.run(receiver.getBitmap());
+            });
+            String path = playing == null ? null : playing.getArtworkUrl(false);
+            if (TextUtils.isEmpty(path) && !TextUtils.isEmpty(track.artist) && !TextUtils.isEmpty(track.title)) {
+                path = "athumb://itunes.apple.com/search?term=" + Uri.encode(track.artist + " - " + track.title)
+                        + "&entity=song&limit=4";
+            }
+            if (path != null || thumb != null) {
+                fallback.setImage(path == null ? null : ImageLocation.getForPath(path), null,
+                        thumb, null, null, 0, null, playing, 1);
+            }
+        };
         binding.refresh = () -> {
             if (tickToCancel != null) {
                 ticker.removeCallbacks(tickToCancel);
                 tickToCancel.run();
             }
             TrackInfo latest = binding.track;
-            if (latest.localArtwork != null && latest.localArtwork != artwork[0]) {
-                artwork[0] = latest.localArtwork;
-                bindBitmap.run(artwork[0]);
-            } else if (artwork[0] == null && !TextUtils.isEmpty(latest.coverUrl)
-                    && !TextUtils.equals(requestedCover[0], latest.coverUrl)) {
+            if (latest.localArtwork != null && !latest.localArtwork.isRecycled()) {
+                if (latest.localArtwork != artwork[0]) {
+                    artwork[0] = latest.localArtwork;
+                    bindBitmap.run(artwork[0]);
+                }
+                return;
+            }
+            if (TextUtils.isEmpty(latest.coverUrl) || "null".equalsIgnoreCase(latest.coverUrl)) {
+                loadFallback.run();
+            } else if (!TextUtils.equals(requestedCover[0], latest.coverUrl)) {
                 requestedCover[0] = latest.coverUrl;
                 getInstance().loadCoverAsync(latest.coverUrl, bmp -> {
-                    if (artwork[0] == null && TextUtils.equals(requestedCover[0], latest.coverUrl)) bindBitmap.run(bmp);
+                    if (binding.disposed || !TextUtils.equals(requestedCover[0], latest.coverUrl)
+                            || binding.track.localArtwork != null && !binding.track.localArtwork.isRecycled()) return;
+                    if (bmp == null || bmp.isRecycled()) {
+                        loadFallback.run();
+                    } else {
+                        artwork[0] = bmp;
+                        bindBitmap.run(bmp);
+                    }
                 });
             }
         };
         binding.dispose = () -> {
             binding.disposed = true;
+            fallback.setDelegate(null);
+            fallback.clearImage();
             eqView.stop();
             ticker.removeCallbacks(lyricsTicker);
             if (lyricsScrollAnim[0] != null) {

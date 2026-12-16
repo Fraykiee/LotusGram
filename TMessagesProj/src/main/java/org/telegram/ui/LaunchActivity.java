@@ -7285,12 +7285,11 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         WidgetMedia.onAppPaused(false);
         isResumed = true;
         AndroidUtilities.setPreferredMaxRefreshRate(getWindow());
-        if (org.telegram.utils.settings.SharedSettings.musicRpcEnabled.get()
-                && (!org.telegram.utils.lotus.LotusMusicRpcController.hasInstance()
-                || !org.telegram.utils.lotus.LotusMusicRpcController.getInstance().isInitialized())) {
+        if (org.telegram.utils.settings.SharedSettings.musicRpcEnabled.get()) {
             AndroidUtilities.runOnUIThread(() -> {
                 if (org.telegram.utils.settings.SharedSettings.musicRpcEnabled.get()) {
                     org.telegram.utils.lotus.LotusMusicRpcController.getInstance().init();
+                    org.telegram.utils.lotus.LotusMediaRpcService.refresh(ApplicationLoader.applicationContext);
                 }
             }, 400);
         }

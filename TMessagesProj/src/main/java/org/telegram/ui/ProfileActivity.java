@@ -752,6 +752,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private boolean hasMusic;
     private boolean hasBalance;
     private org.telegram.utils.lotus.LotusMusicRpcController.TrackInfo lotusRpcTrack;
+    private final Runnable refreshRemoteMusic = new Runnable() {
+        @Override public void run() {
+            if (userId <= 0 || userId == getUserConfig().getClientUserId() || fragmentView == null || isPaused()) return;
+            org.telegram.utils.lotus.LotusMusicRpcController.getInstance().fetchTrack(userId, true);
+            AndroidUtilities.runOnUIThread(this, 10_000L);
+        }
+    };
 
     private int sharedMediaRow;
 
@@ -2687,7 +2694,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         LotusBadgesController.getInstance().syncIfNeeded(false);
         if (userId != 0) {
             lotusRpcTrack = org.telegram.utils.lotus.LotusMusicRpcController.getInstance().getCachedTrack(userId);
-            org.telegram.utils.lotus.LotusMusicRpcController.getInstance().fetchTrack(userId);
+            if (userId == getUserConfig().getClientUserId()) {
+                org.telegram.utils.lotus.LotusMusicRpcController.getInstance().fetchTrack(userId);
+            }
         }
         updateRowsIds();
         if (listAdapter != null) {
@@ -2839,6 +2848,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         getNotificationCenter().removeObserver(this, NotificationCenter.updatedChatRanks);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.emojiLoaded);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.lotusBadgesUpdated);
+        AndroidUtilities.cancelRunOnUIThread(refreshRemoteMusic);
         NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.lotusMusicRpcUpdated);
         if (avatarsViewPager != null) {
             avatarsViewPager.onDestroy();
@@ -10071,13 +10081,22 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
         } else if (id == NotificationCenter.lotusMusicRpcUpdated) {
             if (userId != 0 && (args == null || args.length == 0 || (args[0] instanceof Long && ((Long) args[0]) == userId))) {
+                boolean wasVisible = musicView != null && musicView.getVisibility() == View.VISIBLE;
                 lotusRpcTrack = org.telegram.utils.lotus.LotusMusicRpcController.getInstance().getCachedTrack(userId);
                 if (fragmentView != null && actionBar != null && listView != null) {
-                    updateRowsIds();
-                    if (listAdapter != null) {
-                        listAdapter.notifyDataSetChanged();
+                    boolean active = lotusRpcTrack != null && lotusRpcTrack.isActive();
+                    if (musicView != null && wasVisible == active) {
+                        if (active) {
+                            musicView.setText(getString(R.string.LotusMusicRpcNow), " · " + lotusRpcTrack.getDisplayLabel());
+                            musicView.invalidate();
+                        }
+                    } else {
+                        updateRowsIds();
+                        if (listAdapter != null) listAdapter.notifyDataSetChanged();
+                        listView.requestLayout();
+                        needLayout(true);
+                        updateMusicPosition();
                     }
-                    needLayout(true);
                 }
             }
         } else if (id == NotificationCenter.uploadStoryEnd || id == NotificationCenter.chatWasBoostedByUser) {
@@ -10592,6 +10611,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        AndroidUtilities.cancelRunOnUIThread(refreshRemoteMusic);
+        AndroidUtilities.runOnUIThread(refreshRemoteMusic);
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onResume();
         }
@@ -10640,6 +10661,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onPause() {
+        AndroidUtilities.cancelRunOnUIThread(refreshRemoteMusic);
         super.onPause();
         if (undoView != null) {
             undoView.hide(true, 0);
