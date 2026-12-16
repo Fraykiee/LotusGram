@@ -3,6 +3,19 @@ import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
 apply plugin: 'com.android.library'
 apply plugin: 'org.telegram.build-plugin'
 apply plugin: 'idea'
+apply plugin: 'com.chaquo.python'
+
+chaquopy {
+    defaultConfig {
+        // Last CPython series available for both ARMv7 and ARM64.
+        version = "3.11"
+        pyc {
+            src = false
+            pip = false
+            stdlib = false
+        }
+    }
+}
 
 idea {
     module {
@@ -164,7 +177,7 @@ android {
     }
 
     defaultConfig {
-        minSdk 23
+        minSdk 24
 
         ndk {
             abiFilters "armeabi-v7a", "arm64-v8a"
@@ -177,7 +190,7 @@ android {
         externalNativeBuild {
             cmake {
                 version '3.22.1'
-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+                arguments '-DANDROID_STL=c++_static' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
                 targets 'tmessages.49', 'twidget'
             }
         }

@@ -215,6 +215,16 @@ add_library(${NATIVE_LIB} SHARED
         tests.cpp
 )
 
+# QuickJS-NG core. Keep libc helpers, shell, file and process APIs out of plugins.
+set(LOTUS_QJS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/quickjs-ng")
+add_library(lotus_qjs OBJECT
+    ${LOTUS_QJS_DIR}/quickjs.c ${LOTUS_QJS_DIR}/dtoa.c
+    ${LOTUS_QJS_DIR}/libregexp.c ${LOTUS_QJS_DIR}/libunicode.c
+    lotus_quickjs.c)
+target_include_directories(lotus_qjs PRIVATE ${LOTUS_QJS_DIR})
+target_compile_definitions(lotus_qjs PRIVATE _GNU_SOURCE)
+target_sources(${NATIVE_LIB} PRIVATE $<TARGET_OBJECTS:lotus_qjs>)
+
 # HTML widgets are libtwidget.so, apart from the client library: the isolated engine process loads only it
 # (WidgetEngineService), the client never does. What the client needs of the same code (the gesture policy, the CPU
 # filter pass; no widget code reaches either) is Rust in tgrust, with its JNI in the client library

@@ -118,3 +118,6 @@
 # Use -keep to explicitly keep any other classes shrinking would remove
 #-dontoptimize
 #-dontobfuscate
+-keep class org.telegram.utils.lotus.plugins.LotusQuickJs { *; }
+-keep class org.telegram.utils.lotus.plugins.LotusGuest { public byte[] sdk(byte[]); }
+-keep class org.telegram.utils.lotus.plugins.LotusCPython { *; }
