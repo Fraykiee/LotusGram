@@ -23900,6 +23900,9 @@ public class ChatActivity extends BaseFragment implements
             }
         } else if (id == NotificationCenter.messagesDeleted) {
             boolean scheduled = (Boolean) args[2];
+            if (scheduled && args.length > 7 && args[7] instanceof Long && (Long) args[7] != dialog_id) {
+                return;
+            }
             if (scheduled != (chatMode == MODE_SCHEDULED)) {
                 return;
             }

@@ -7601,7 +7601,13 @@ public class MessagesController extends BaseController implements NotificationCe
                 getMessagesStorage().markMessagesAsDeleted(dialogId, messages, true, forAll, 0, topicId);
                 getMessagesStorage().updateDialogsWithDeletedMessages(dialogId, channelId, messages, null);
             }
-            getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, messages, channelId, scheduled, false, movedToScheduled, movedToScheduledMessageId);
+            if (scheduled) {
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, messages, channelId, true,
+                        false, movedToScheduled, movedToScheduledMessageId, null, dialogId);
+            } else {
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, messages, channelId, false,
+                        false, movedToScheduled, movedToScheduledMessageId);
+            }
         } else {
             if (taskRequest instanceof TLRPC.TL_channels_deleteMessages) {
                 channelId = ((TLRPC.TL_channels_deleteMessages) taskRequest).channel.channel_id;
@@ -19616,17 +19622,14 @@ public class MessagesController extends BaseController implements NotificationCe
                             for (int b = 0, size2 = arrayList.size(); b < size2; b++) {
                                 Integer id = arrayList.get(b);
                                 MessageObject obj = dialogMessagesByIds.get(id);
-                                long objDialogId = obj != null ? obj.getDialogId() : 0L;
+                                if (obj == null || obj.scheduled || obj.isQuickReply() || obj.getChannelId() != 0) continue;
+                                long objDialogId = obj.getDialogId();
                                 if (SpyController.getInstance().isRecentlySelfDeleted(currentAccount, objDialogId, id)
-                                        || (objDialogId != 0 && SpyController.getInstance().isDialogExcluded(objDialogId))) {
+                                        || SpyController.getInstance().isDialogExcluded(objDialogId)) {
                                     passThrough.add(id);
-                                    if (obj != null) {
-                                        obj.deleted = true;
-                                    }
+                                    obj.deleted = true;
                                 } else if (objDialogId != 0) {
                                     SpyController.getInstance().markMessagesDeleted(currentAccount, objDialogId, java.util.Collections.singletonList(id));
-                                    markedAny = true;
-                                } else if (SpyController.getInstance().markTransientDeletedInMemory(currentAccount, id)) {
                                     markedAny = true;
                                 }
                             }
@@ -19716,7 +19719,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         continue;
                     }
                     ArrayList<Integer> sentMessageIds = scheduledDeletedMessagesSentFinal != null ? scheduledDeletedMessagesSentFinal.get(key) : null;
-                    getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, arrayList, DialogObject.isChatDialog(key) && ChatObject.isChannel(getChat(-key)) ? -key : 0, true, false, false, 0, sentMessageIds);
+                    getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, arrayList, DialogObject.isChatDialog(key) && ChatObject.isChannel(getChat(-key)) ? -key : 0, true, false, false, 0, sentMessageIds, key);
                 }
             }
             if (clearHistoryMessagesFinal != null) {

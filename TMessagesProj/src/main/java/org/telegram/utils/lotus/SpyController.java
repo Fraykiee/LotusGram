@@ -356,11 +356,7 @@ public final class SpyController implements NotificationCenter.NotificationCente
         for (int i = 0; i < copy.size(); i++) {
             int mid = copy.get(i);
             recentSelfDeleted.put(msgKey(account, dialogId, mid), expires);
-            if (dialogId != 0) {
-                recentSelfDeleted.put(msgKey(account, 0L, mid), expires);
-            }
             deletedKeys.remove(msgKey(account, dialogId, mid));
-            deletedKeys.remove(msgKey(account, 0L, mid));
         }
         queue.postRunnable(() -> {
             try {
@@ -369,13 +365,8 @@ public final class SpyController implements NotificationCenter.NotificationCente
                 try {
                     for (int i = 0; i < copy.size(); i++) {
                         String midStr = String.valueOf(copy.get(i));
-                        if (dialogId != 0) {
-                            db.delete("deleted_messages", "account = ? AND (dialog_id = ? OR dialog_id = 0) AND msg_id = ?",
-                                    new String[]{String.valueOf(account), String.valueOf(dialogId), midStr});
-                        } else {
-                            db.delete("deleted_messages", "account = ? AND msg_id = ?",
-                                    new String[]{String.valueOf(account), midStr});
-                        }
+                        db.delete("deleted_messages", "account = ? AND dialog_id = ? AND msg_id = ?",
+                                new String[]{String.valueOf(account), String.valueOf(dialogId), midStr});
                     }
                     db.setTransactionSuccessful();
                 } finally {
@@ -399,16 +390,6 @@ public final class SpyController implements NotificationCenter.NotificationCente
                 return true;
             }
             recentSelfDeleted.remove(exactKey);
-        }
-        if (dialogId != 0) {
-            String zeroKey = msgKey(account, 0L, msgId);
-            Long zero = recentSelfDeleted.get(zeroKey);
-            if (zero != null) {
-                if (now <= zero) {
-                    return true;
-                }
-                recentSelfDeleted.remove(zeroKey);
-            }
         }
         return false;
     }
@@ -467,40 +448,12 @@ public final class SpyController implements NotificationCenter.NotificationCente
         if (!mayHaveDeletedMsgId(msgId)) {
             return false;
         }
-        if (deletedKeys.contains(msgKey(account, dialogId, msgId))) {
-            return true;
-        }
-        return dialogId != 0 && deletedKeys.contains(msgKey(account, 0L, msgId));
-    }
-
-    /**
-     * Immediately marks a private/basic-group deleted message ID in memory so open chats
-     * update translucency and the deleted badge on the very next frame without waiting for
-     * MessagesStorage SQLite resolution. Skipped if user has excluded dialogs configured.
-     */
-    public boolean markTransientDeletedInMemory(int account, int msgId) {
-        if (!saveDeletedMessages || msgId == 0 || !cachesLoaded || !exceptionDialogIds.isEmpty()) {
-            return false;
-        }
-        if (isRecentlySelfDeleted(account, 0L, msgId)) {
-            return false;
-        }
-        boolean added = deletedKeys.add(msgKey(account, 0L, msgId));
-        if (added) {
-            markDeletedBit(msgId);
-        }
-        return added;
-    }
-
-    public boolean clearTransientZeroKey(int account, int msgId) {
-        if (msgId == 0) {
-            return false;
-        }
-        return deletedKeys.remove(msgKey(account, 0L, msgId));
+        // A message number alone is ambiguous across channels and scheduled queues.
+        return dialogId != 0 && deletedKeys.contains(msgKey(account, dialogId, msgId));
     }
 
     public void markMessagesDeleted(int account, long dialogId, List<Integer> msgIds) {
-        if (msgIds == null || msgIds.isEmpty()) {
+        if (dialogId == 0 || msgIds == null || msgIds.isEmpty()) {
             return;
         }
         ensureCachesLoadedSync();
@@ -925,7 +878,7 @@ public final class SpyController implements NotificationCenter.NotificationCente
                 try (Cursor c = db.rawQuery(
                         "SELECT dm.dialog_id, dm.msg_id, dm.deleted_at FROM deleted_messages dm " +
                                 "LEFT JOIN saved_deleted_archive a ON a.account = dm.account AND a.dialog_id = dm.dialog_id AND a.msg_id = dm.msg_id " +
-                                "WHERE dm.account = ? AND dm.deleted_at > ? AND a.msg_id IS NULL ORDER BY dm.deleted_at DESC LIMIT 400",
+                                "WHERE dm.account = ? AND dm.dialog_id != 0 AND dm.deleted_at > ? AND a.msg_id IS NULL ORDER BY dm.deleted_at DESC LIMIT 400",
                         new String[]{String.valueOf(account), String.valueOf(clearedAt)})) {
                     while (c.moveToNext()) {
                         missingMeta.add(new long[]{c.getLong(0), c.getInt(1), c.getInt(2)});
@@ -1254,7 +1207,7 @@ public final class SpyController implements NotificationCenter.NotificationCente
         try (Cursor c = db.rawQuery(
                 "SELECT COUNT(*) FROM deleted_messages dm " +
                         "LEFT JOIN saved_deleted_archive a ON a.account = dm.account AND a.dialog_id = dm.dialog_id AND a.msg_id = dm.msg_id " +
-                        "WHERE dm.account = ? AND dm.deleted_at > ? AND a.msg_id IS NULL",
+                        "WHERE dm.account = ? AND dm.dialog_id != 0 AND dm.deleted_at > ? AND a.msg_id IS NULL",
                 new String[]{String.valueOf(account), String.valueOf(clearedAt)})) {
             if (c.moveToFirst()) {
                 count += c.getInt(0);
@@ -1754,7 +1707,7 @@ public final class SpyController implements NotificationCenter.NotificationCente
                 int acc = c.getInt(0);
                 long did = c.getLong(1);
                 int mid = c.getInt(2);
-                if (mid == 0) continue;
+                if (did == 0 || mid == 0) continue;
                 Map<Long, ArrayList<Integer>> byDialog = out.get(acc);
                 if (byDialog == null) {
                     byDialog = new HashMap<>();
@@ -1900,7 +1853,7 @@ public final class SpyController implements NotificationCenter.NotificationCente
         }
         try {
             SQLiteDatabase db = dbHelper.getReadableDatabase();
-            try (Cursor c = db.rawQuery("SELECT account, dialog_id, msg_id FROM deleted_messages", null)) {
+            try (Cursor c = db.rawQuery("SELECT account, dialog_id, msg_id FROM deleted_messages WHERE dialog_id != 0", null)) {
                 while (c.moveToNext()) {
                     int mid = c.getInt(2);
                     deletedKeys.add(msgKey(c.getInt(0), c.getLong(1), mid));

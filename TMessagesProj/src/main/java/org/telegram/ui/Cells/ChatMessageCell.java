@@ -6318,7 +6318,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         TLRPC.Message newReply = messageObject.hasValidReplyMessageObject() ? messageObject.replyMessageObject.messageOwner : null;
         boolean messageIdChanged = currentMessageObject == null || currentMessageObject.getId() != messageObject.getId();
         boolean messageChanged = currentMessageObject != messageObject || messageObject.forceUpdate || (isRoundVideo && isPlayingRound != (MediaController.getInstance().isPlayingMessage(currentMessageObject) && delegate != null && !delegate.keyboardIsOpened()));
-        boolean nowLotusDeleted = SpyController.getInstance().isMessageDeleted(currentAccount, messageObject.getDialogId(), messageObject.getId());
+        boolean nowLotusDeleted = hasLotusDeletionMarker(messageObject);
         int nowLotusStyleHash = computeLotusDeletedStyleHash(nowLotusDeleted);
         boolean dataChanged = currentMessageObject != null && currentMessageObject.getId() == messageObject.getId() && lastSendState == MessageObject.MESSAGE_SEND_STATE_EDITING && messageObject.isSent() ||
                 currentMessageObject == messageObject && (isUserDataChanged() || photoNotSet) ||
@@ -17711,7 +17711,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     }
 
     protected boolean isLotusDeletedMessage() {
-        return currentMessageObject != null && SpyController.getInstance().isMessageDeleted(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId());
+        return hasLotusDeletionMarker(currentMessageObject);
+    }
+
+    private boolean hasLotusDeletionMarker(MessageObject message) {
+        return message != null && !message.scheduled && !message.isQuickReply() && message.eventId == 0
+                && SpyController.getInstance().isMessageDeleted(currentAccount, message.getDialogId(), message.getId());
     }
 
     public void drawInternal(Canvas canvas) {

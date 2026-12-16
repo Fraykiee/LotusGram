@@ -16371,15 +16371,12 @@ public class MessagesStorage extends BaseController {
                 cursor.dispose();
                 cursor = null;
 
-                if (SpyController.getInstance().isRecentlySelfDeleted(currentAccount, uid, mid)) {
-                    if (key == 0) {
-                        SpyController.getInstance().clearTransientZeroKey(currentAccount, mid);
-                    }
-                    passThrough.add(mid);
-                } else if (uid != 0 && SpyController.getInstance().isDialogExcluded(uid)) {
-                    if (key == 0 && SpyController.getInstance().clearTransientZeroKey(currentAccount, mid)) {
-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMessagesMarkedDeleted));
-                    }
+                if (uid == 0) {
+                    // No matching private/basic-group row. Never persist an unscoped tombstone.
+                    continue;
+                }
+                if (SpyController.getInstance().isRecentlySelfDeleted(currentAccount, uid, mid)
+                        || SpyController.getInstance().isDialogExcluded(uid)) {
                     passThrough.add(mid);
                 } else {
                     ArrayList<Integer> list = byDialog.get(uid);
@@ -16438,11 +16435,6 @@ public class MessagesStorage extends BaseController {
                 long resolvedUid = entry.getKey();
                 ArrayList<Integer> resolvedIds = entry.getValue();
                 SpyController.getInstance().markMessagesDeleted(currentAccount, resolvedUid, resolvedIds);
-                if (key == 0 && resolvedUid != 0) {
-                    for (int i = 0; i < resolvedIds.size(); i++) {
-                        SpyController.getInstance().clearTransientZeroKey(currentAccount, resolvedIds.get(i));
-                    }
-                }
             }
             if (!byDialog.isEmpty()) {
                 AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.lotusMessagesMarkedDeleted));

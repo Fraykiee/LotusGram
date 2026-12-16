@@ -11022,6 +11022,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                 }
             }
         } else if (id == NotificationCenter.messagesDeleted) {
+            if (args.length > 2 && Boolean.TRUE.equals(args[2])) return;
             if (searchIsShowed && searchViewPager != null) {
                 ArrayList<Integer> markAsDeletedMessages = (ArrayList<Integer>) args[0];
                 long channelId = (Long) args[1];
