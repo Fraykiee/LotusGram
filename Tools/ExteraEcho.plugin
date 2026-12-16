@@ -1,0 +1,23 @@
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from ui.settings import Input
+
+__id__ = "lotus_extera_echo"
+__name__ = "Extera Echo"
+__version__ = "1.0.0"
+__author__ = "LotusGram"
+__description__ = "Replace .echo text with a configurable prefix and the text."
+__permissions__ = ["send_messages"]
+
+
+class EchoPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_on_send_message_hook()
+
+    def create_settings(self):
+        return [Input(key="prefix", text="Prefix", default="Echo · ")]
+
+    def on_send_message_hook(self, account, params):
+        if params.message and params.message.startswith(".echo "):
+            params.message = self.get_setting("prefix", "Echo · ") + params.message[6:]
+            return HookResult(strategy=HookStrategy.MODIFY_FINAL, params=params)
+        return HookResult()

@@ -1,0 +1,34 @@
+// @id lotus_xfetch
+// @name XFetch
+// @version 1.0.0
+// @description .xfetch — сведения об устройстве в текущем чате
+// @minApi 3
+// @targetApi 3
+// @permissions commands, device_info
+
+registerPlugin({
+  onCommand: function (command) {
+    if (command.name !== 'xfetch') return;
+    var d = lotus.getDeviceInfo();
+    var minutes = Math.floor(d.uptimeSec / 60);
+    var storage = Math.round(d.storageTotalGb - d.storageFreeGb);
+    var rows = [
+      'Android  ' + d.androidVersion + ' · ' + d.abi,
+      'Kernel   ' + d.kernel.split('-')[0],
+      'RAM      ' + d.ramUsedMb + ' / ' + d.ramTotalMb + ' MiB',
+      'Storage  ' + storage + ' / ' + Math.round(d.storageTotalGb) + ' GiB',
+      'Uptime   ' + Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm'
+    ];
+    if (d.batteryLevel >= 0) rows.push('Battery  ' + d.batteryLevel + '%' + (d.isCharging ? ' +' : ''));
+    var title = d.manufacturer + ' ' + d.model;
+    var code = rows.join('\n');
+    return {
+      action: 'modify',
+      text: title + '\n' + code,
+      entities: [
+        { type: 'blockquote', offset: 0, length: title.length },
+        { type: 'pre', offset: title.length + 1, length: code.length, language: 'text' }
+      ]
+    };
+  }
+});
