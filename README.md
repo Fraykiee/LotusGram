@@ -30,31 +30,11 @@ Choose a camera engine, set the resolution and frame rate for video messages, an
 
 ## Developers
 
-<table>
-  <tr>
-    <td align="center" width="180">
-      <a href="https://github.com/Fraykiee">
-        <img src="https://avatars.githubusercontent.com/u/237289911?s=192&amp;v=4" width="88" height="88" alt="Fraykiee"><br>
-        <strong>Fraykiee</strong>
-      </a><br>
-      <sub>Lead developer</sub>
-    </td>
-    <td align="center" width="180">
-      <a href="https://github.com/Merestik">
-        <img src="https://avatars.githubusercontent.com/u/215521892?s=192&amp;v=4" width="88" height="88" alt="Merestik"><br>
-        <strong>Merestik</strong>
-      </a><br>
-      <sub>Developer</sub>
-    </td>
-    <td align="center" width="180">
-      <a href="https://github.com/slowenjoyshow">
-        <img src="https://avatars.githubusercontent.com/u/302188375?s=192&amp;v=4" width="88" height="88" alt="Ivan Krastcev"><br>
-        <strong>Ivan Krastcev</strong>
-      </a><br>
-      <sub>Developer</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="https://github.com/Fraykiee"><img src="docs/team/Fraykiee.svg" alt="Fraykiee — Lead developer"></a>
+  <a href="https://github.com/Merestik"><img src="docs/team/Merestik.svg" alt="Merestik — Developer"></a>
+  <a href="https://github.com/slowenjoyshow"><img src="docs/team/slowenjoyshow.svg" alt="Ivan Krastcev — Developer"></a>
+</p>
 
 ## Extensions
 
