@@ -1475,6 +1475,7 @@ public class AudioPlayerAlert extends BottomSheet implements NotificationCenter.
         containerView.addView(actionBar);
 
         if (org.telegram.utils.settings.SharedSettings.lotusModernPlayer.get()) {
+            fullWidth = true;
             modernPlayerView = new LotusModernPlayerView(context, new LotusModernPlayerView.Delegate() {
                 @Override
                 public void onCloseClick() {

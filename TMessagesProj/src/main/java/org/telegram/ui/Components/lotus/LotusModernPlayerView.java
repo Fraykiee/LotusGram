@@ -119,6 +119,9 @@ public class LotusModernPlayerView extends FrameLayout {
     private final TextView lyricsStatusView;
     private ObjectAnimator lyricsScrollAnimator;
 
+    private final LinearLayout body, timeRow, transportRow, bottomBar;
+    private final FrameLayout artworkWrapper;
+    private final ScrollView controlsPane;
     private final LinearLayout metaRow;
     private final FrameLayout miniCoverFrame;
     private final CoverPlaceholderView miniCoverPlaceholder;
@@ -222,15 +225,19 @@ public class LotusModernPlayerView extends FrameLayout {
         header.addView(moreBtn, LayoutHelper.createLinear(44, 44, Gravity.CENTER_VERTICAL));
 
         // 2. Hero Album Cover Container
-        FrameLayout artworkWrapper = new FrameLayout(context);
-        root.addView(artworkWrapper, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f, Gravity.CENTER, 24, 8, 24, 12));
+        body = new LinearLayout(context);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setBaselineAligned(false);
+        root.addView(body, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f));
+        artworkWrapper = new FrameLayout(context);
+        body.addView(artworkWrapper, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f, Gravity.CENTER, 24, 8, 24, 12));
 
         artworkFrame = new FrameLayout(context) {
             @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 int availW = MeasureSpec.getSize(widthMeasureSpec);
                 int availH = MeasureSpec.getSize(heightMeasureSpec);
-                int side = Math.max(dp(160), Math.min(availW, availH));
+                int side = Math.min(availW, availH);
                 int spec = MeasureSpec.makeMeasureSpec(side, MeasureSpec.EXACTLY);
                 super.onMeasure(spec, spec);
             }
@@ -402,11 +409,31 @@ public class LotusModernPlayerView extends FrameLayout {
         lyricsStatusView.setPadding(dp(16), dp(16), dp(16), dp(16));
         inlineLyricsWrapper.addView(lyricsStatusView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
+        // Keep a usable artwork/lyrics area even in a short split-screen window.
+        controlsPane = new ScrollView(context) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                if (body.getOrientation() == LinearLayout.VERTICAL) {
+                    int available = MeasureSpec.getSize(heightSpec);
+                    int reserve = Math.min(dp(140), available / 3);
+                    heightSpec = MeasureSpec.makeMeasureSpec(available - reserve, MeasureSpec.AT_MOST);
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        controlsPane.setFillViewport(true);
+        controlsPane.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        body.addView(controlsPane, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        LinearLayout controls = new LinearLayout(context);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        controlsPane.addView(controls, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
         // 3. Track Title / Artist + Heart Row (morphs to compact header when inline lyrics active)
         this.metaRow = new LinearLayout(context);
         this.metaRow.setOrientation(LinearLayout.HORIZONTAL);
         this.metaRow.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(this.metaRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 4, 18, 12));
+        controls.addView(this.metaRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 4, 18, 12));
 
         miniCoverFrame = new FrameLayout(context);
         miniCoverFrame.setVisibility(GONE);
@@ -460,9 +487,14 @@ public class LotusModernPlayerView extends FrameLayout {
 
         // 4. Scrubber + Time Row
         FrameLayout scrubberContainer = new FrameLayout(context);
-        root.addView(scrubberContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 34, 18, 0, 18, 0));
+        controls.addView(scrubberContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 34, 18, 0, 18, 0));
 
         seekBarView = new SlimSeekBarView(context, delegate);
+        lyricsScrollView.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (lyricsMode && (r - l != oldR - oldL || b - t != oldB - oldT)) {
+                syncActiveLyricLine((int) (seekBarView.getProgress() * currentDurationSec * 1000f), true);
+            }
+        });
         scrubberContainer.addView(seekBarView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         downloadProgressView = new LineProgressView(context);
@@ -471,9 +503,9 @@ public class LotusModernPlayerView extends FrameLayout {
         downloadProgressView.setVisibility(INVISIBLE);
         scrubberContainer.addView(downloadProgressView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 3, Gravity.CENTER_VERTICAL, 6, 0, 6, 0));
 
-        LinearLayout timeRow = new LinearLayout(context);
+        timeRow = new LinearLayout(context);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
-        root.addView(timeRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 14));
+        controls.addView(timeRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 24, 0, 24, 14));
 
         timeLeftView = new TextView(context);
         timeLeftView.setTextColor(0x96FFFFFF);
@@ -489,10 +521,10 @@ public class LotusModernPlayerView extends FrameLayout {
         timeRow.addView(timeRightView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
         // 5. Transport Controls Row
-        LinearLayout transportRow = new LinearLayout(context);
+        transportRow = new LinearLayout(context);
         transportRow.setOrientation(LinearLayout.HORIZONTAL);
         transportRow.setGravity(Gravity.CENTER);
-        root.addView(transportRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 74, 16, 4, 16, 18));
+        controls.addView(transportRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 74, 16, 4, 16, 18));
 
         shuffleButton = new ToggleIconButton(context, R.drawable.player_new_shuffle);
         shuffleButton.setOnClickListener(v -> {
@@ -536,10 +568,10 @@ public class LotusModernPlayerView extends FrameLayout {
         transportRow.addView(repeatButton, LayoutHelper.createLinear(44, 44, Gravity.CENTER_VERTICAL, 12, 0, 0, 0));
 
         // 6. Bottom Utility Bar (Speed Pill left, Split Quote+Queue Pill right)
-        LinearLayout bottomBar = new LinearLayout(context);
+        bottomBar = new LinearLayout(context);
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(bottomBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44, 24, 4, 24, 18));
+        controls.addView(bottomBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44, 24, 4, 24, 18));
 
         speedPillView = new TextView(context);
         speedPillView.setTextColor(Color.WHITE);
@@ -590,6 +622,40 @@ public class LotusModernPlayerView extends FrameLayout {
             delegate.onQueueClick();
         });
         splitGroup.addView(queueButton, LayoutHelper.createLinear(48, 38));
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int width = MeasureSpec.getSize(widthMeasureSpec) - getPaddingLeft() - getPaddingRight();
+        int height = MeasureSpec.getSize(heightMeasureSpec) - getPaddingTop() - getPaddingBottom();
+        boolean wide = width > height && width >= dp(560);
+        boolean compact = height < dp(500);
+        body.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+        // Update the existing views before measuring so track, seek and lyrics state survive rotation.
+        LinearLayout.LayoutParams art = (LinearLayout.LayoutParams) artworkWrapper.getLayoutParams();
+        art.width = wide ? Math.min((int) (width * .44f), width - dp(340)) : LayoutHelper.MATCH_PARENT;
+        art.height = wide ? LayoutHelper.MATCH_PARENT : 0;
+        art.weight = wide ? 0f : 1f;
+        art.setMargins(dp(wide ? 16 : 24), dp(8), dp(wide ? 4 : 24), dp(12));
+        LinearLayout.LayoutParams pane = (LinearLayout.LayoutParams) controlsPane.getLayoutParams();
+        pane.width = wide ? 0 : LayoutHelper.MATCH_PARENT;
+        pane.height = wide ? LayoutHelper.MATCH_PARENT : LayoutHelper.WRAP_CONTENT;
+        pane.weight = wide ? 1f : 0f;
+
+        ((LinearLayout.LayoutParams) metaRow.getLayoutParams()).bottomMargin = dp(compact ? 2 : 12);
+        ((LinearLayout.LayoutParams) timeRow.getLayoutParams()).bottomMargin = dp(compact ? 2 : 14);
+        LinearLayout.LayoutParams transport = (LinearLayout.LayoutParams) transportRow.getLayoutParams();
+        transport.height = dp(compact ? 64 : 74);
+        transport.setMargins(0, dp(compact ? 0 : 4), 0, dp(compact ? 4 : 18));
+        ((LinearLayout.LayoutParams) bottomBar.getLayoutParams()).bottomMargin = dp(compact ? 4 : 18);
+        int paneWidth = wide ? width - art.width - art.leftMargin - art.rightMargin : width;
+        int gap = Math.max(0, (paneWidth - dp(272) - 5) / 4);
+        ((LinearLayout.LayoutParams) shuffleButton.getLayoutParams()).rightMargin = Math.min(dp(12), gap);
+        ((LinearLayout.LayoutParams) prevButton.getLayoutParams()).rightMargin = Math.min(dp(14), gap);
+        ((LinearLayout.LayoutParams) nextButton.getLayoutParams()).leftMargin = Math.min(dp(14), gap);
+        ((LinearLayout.LayoutParams) repeatButton.getLayoutParams()).leftMargin = Math.min(dp(12), gap);
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
     public void setSystemInsets(int top, int bottom) {
