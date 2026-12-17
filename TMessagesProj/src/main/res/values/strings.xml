@@ -12821,9 +12821,13 @@
     <string name="LotusProxyTelegramBuiltinDesc">Built-in SOCKS5 and MTProto proxy servers</string>
     <string name="LotusProxyFooterInfo">TG WS Proxy runs locally on 127.0.0.1 and tunnels Telegram traffic over WebSocket to bypass restrictions.</string>
     <string name="LotusSupportTitle">Support LotusGram</string>
-    <string name="LotusHubSupportDesc">Support development and view payment details</string>
-    <string name="LotusSupportSubtitle">If you enjoy LotusGram, you can support further development and updates using the details below.</string>
-    <string name="LotusSupportRequisitesHeader">Payment details</string>
+    <string name="LotusHubSupportDesc">Supporter badge from 150 ₽</string>
+    <string name="LotusSupportSubtitle">Support LotusGram development and get a profile badge. All your transfers count towards the total.</string>
+    <string name="LotusSupportThreshold">From 150 ₽</string>
+    <string name="LotusSupportBadgeDetails">You can get the Supporter profile badge by contributing a total of 150 ₽ or more to LotusGram. You can make one transfer or several.</string>
+    <string name="LotusSupportLinks">More ways to help</string>
+    <string name="LotusSupportShare">Share LotusGram</string>
+    <string name="LotusSupportShareHint">Tell friends about the app</string>
     <string name="LotusSupportCardTitle">Bank Card (MIR)</string>
     <string name="LotusSupportCardCopy">Copy card number</string>
     <string name="LotusSupportCardCopied">Card number copied</string>

@@ -5,31 +5,29 @@ import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
-import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
+import android.view.animation.OvershootInterpolator;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.Theme;
@@ -41,23 +39,17 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
 import org.telegram.ui.Components.lotus.LotusSettingsUI;
+import org.telegram.utils.lotus.LotusBadgesController;
 
 import java.util.ArrayList;
 
-/**
- * Redesigned Support / Donate screen for LotusGram:
- * - Glassmorphic Lotus virtual card with subtle glow, metallic EMV chip, and 1-tap copy
- * - Feature support pills (Servers / Updates / Ad-free)
- * - Quick actions: Copy card, GitHub source, Share LotusGram
- */
 public class LotusSupportActivity extends UniversalFragment {
 
     private static final String CARD_NUMBER_RAW = "";
-    private static final String CARD_NUMBER_FORMATTED = "";
+    private static final String CARD_NUMBER_FORMATTED = CARD_NUMBER_RAW.replaceAll("(.{4})(?!$)", "$1 ");
     private static final String GITHUB_URL = "https://github.com/Fraykiee/LotusGram";
 
     private static final int ID_HERO_CARD = 1;
-    private static final int ID_COPY_CARD_ROW = 2;
     private static final int ID_GITHUB_ROW = 3;
     private static final int ID_SHARE_ROW = 4;
 
@@ -80,7 +72,11 @@ public class LotusSupportActivity extends UniversalFragment {
     }
 
     private void copyCardNumber() {
-        AndroidUtilities.addToClipboard(CARD_NUMBER_RAW);
+        if (!AndroidUtilities.addToClipboard(CARD_NUMBER_RAW)) {
+            BulletinFactory.of(this).createErrorBulletin(getString(R.string.ErrorOccurred)).show();
+            return;
+        }
+        heroCardView.showCopied();
         BulletinFactory.of(this).createCopyBulletin(getString(R.string.LotusSupportCardCopied)).show();
     }
 
@@ -89,8 +85,8 @@ public class LotusSupportActivity extends UniversalFragment {
         try {
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("text/plain");
-            intent.putExtra(Intent.EXTRA_TEXT, "LotusGram — быстрый и красивый форк Telegram: " + GITHUB_URL);
-            getParentActivity().startActivity(Intent.createChooser(intent, getString(R.string.ShareFile)));
+            intent.putExtra(Intent.EXTRA_TEXT, "LotusGram\n" + GITHUB_URL);
+            getParentActivity().startActivity(Intent.createChooser(intent, getString(R.string.LotusSupportShare)));
         } catch (Throwable ignore) {
         }
     }
@@ -116,15 +112,7 @@ public class LotusSupportActivity extends UniversalFragment {
             heroCardView.updateColors();
             items.add(UItem.asCustom(ID_HERO_CARD, heroCardView));
         }
-        items.add(UItem.asHeader(getString(R.string.LotusSupportRequisitesHeader)));
-        items.add(LotusSettingsUI.LotusActionCell.Factory.of(
-                ID_COPY_CARD_ROW,
-                R.drawable.filled_card_color,
-                0,
-                getString(R.string.LotusSupportCardTitle),
-                CARD_NUMBER_FORMATTED,
-                getString(R.string.Copy)
-        ));
+        items.add(UItem.asHeader(getString(R.string.LotusSupportLinks)));
         items.add(LotusSettingsUI.LotusActionCell.Factory.of(
                 ID_GITHUB_ROW,
                 R.drawable.msg_link2,
@@ -137,8 +125,8 @@ public class LotusSupportActivity extends UniversalFragment {
                 ID_SHARE_ROW,
                 R.drawable.msg_share,
                 0xFFEC4899,
-                "Поделиться LotusGram",
-                "Рассказать друзьям о форке",
+                getString(R.string.LotusSupportShare),
+                getString(R.string.LotusSupportShareHint),
                 null
         ));
         items.add(UItem.asShadow(getString(R.string.LotusSupportFooter)));
@@ -146,9 +134,7 @@ public class LotusSupportActivity extends UniversalFragment {
 
     @Override
     protected void onClick(UItem item, View view, int position, float x, float y) {
-        if (item.id == ID_COPY_CARD_ROW) {
-            copyCardNumber();
-        } else if (item.id == ID_GITHUB_ROW) {
+        if (item.id == ID_GITHUB_ROW) {
             if (getParentActivity() != null) {
                 Browser.openUrl(getParentActivity(), GITHUB_URL);
             }
@@ -159,237 +145,221 @@ public class LotusSupportActivity extends UniversalFragment {
 
     @Override
     protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
-        if (item.id == ID_COPY_CARD_ROW) {
-            copyCardNumber();
-            return true;
-        }
         return false;
     }
 
     private static final class SupportHeroCardView extends LinearLayout implements Theme.Colorable {
-        private final Theme.ResourcesProvider resourcesProvider;
-        private final VirtualBankCardView bankCardView;
-        private final TextView titleView;
-        private final TextView subtitleView;
-        private final TextView[] perkChips = new TextView[3];
-        private final TextView copyButton;
+        private final Theme.ResourcesProvider resources;
+        private final LinearLayout payment;
+        private final TextView label, number, copy;
+        private final Runnable resetCopy = () -> setCopied(false);
 
-        SupportHeroCardView(Context context, Theme.ResourcesProvider resourcesProvider, Runnable onCopy) {
+        SupportHeroCardView(Context context, Theme.ResourcesProvider resources, Runnable onCopy) {
             super(context);
-            this.resourcesProvider = resourcesProvider;
+            this.resources = resources;
             setOrientation(VERTICAL);
-            setGravity(Gravity.CENTER_HORIZONTAL);
             setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             setTag(RecyclerListView.TAG_NOT_SECTION);
-            setPadding(dp(16), dp(14), dp(16), dp(8));
+            setPadding(dp(16), dp(12), dp(16), dp(8));
 
-            bankCardView = new VirtualBankCardView(context, resourcesProvider, onCopy);
-            ScaleStateListAnimator.apply(bankCardView, 0.015f, 1.2f);
-            addView(bankCardView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 196, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 16));
+            LinearLayout hero = panel();
+            GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{0xFF542346, 0xFF301C3E, 0xFF211930});
+            sky.setCornerRadius(dp(28));
+            sky.setStroke(dp(1), 0x35FFB9DF);
+            hero.setBackground(sky);
+            hero.setPadding(dp(18), dp(6), dp(18), dp(22));
+            hero.addView(new BadgeView(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 128));
+            TextView title = text(hero, "Supporter", 28, true, 0);
+            title.setTextColor(Color.WHITE);
+            TextView threshold = text(hero, getString(R.string.LotusSupportThreshold), 14, true, 6);
+            threshold.setBackground(rounded(0xFFFFCFE5, 20));
+            threshold.setTextColor(0xFF571338);
+            threshold.setPadding(dp(14), dp(5), dp(14), dp(5));
+            TextView details = text(hero, getString(R.string.LotusSupportSubtitle), 15, false, 12);
+            details.setLineSpacing(dp(2), 1f);
+            details.setTextColor(0xFFF4E4F2);
 
-            titleView = new TextView(context);
-            titleView.setText(getString(R.string.LotusSupportTitle));
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-            titleView.setTypeface(AndroidUtilities.bold());
-            titleView.setGravity(Gravity.CENTER);
-            addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
-
-            subtitleView = new TextView(context);
-            subtitleView.setText(getString(R.string.LotusSupportSubtitle));
-            subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
-            subtitleView.setGravity(Gravity.CENTER);
-            subtitleView.setLineSpacing(dp(2), 1f);
-            addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 10, 0, 10, 14));
-
-            // 3 compact perk pills
-            LinearLayout perksRow = new LinearLayout(context);
-            perksRow.setOrientation(HORIZONTAL);
-            perksRow.setGravity(Gravity.CENTER);
-            String[] perkLabels = {"⚡ Серверы", "🌸 Апдейты", "💎 Без рекламы"};
-            for (int i = 0; i < 3; i++) {
-                TextView chip = new TextView(context);
-                chip.setText(perkLabels[i]);
-                chip.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-                chip.setTypeface(AndroidUtilities.bold());
-                chip.setPadding(dp(11), dp(6), dp(11), dp(6));
-                chip.setGravity(Gravity.CENTER);
-                perkChips[i] = chip;
-                perksRow.addView(chip, LayoutHelper.createLinear(
-                        LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
-                        i > 0 ? 8 : 0, 0, 0, 0));
-            }
-            addView(perksRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 16));
-
-            copyButton = new TextView(context);
-            copyButton.setText(getString(R.string.LotusSupportCardCopy));
-            copyButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-            copyButton.setTypeface(AndroidUtilities.bold());
-            copyButton.setGravity(Gravity.CENTER);
-            copyButton.setTextColor(Color.WHITE);
-            Drawable copyIcon = ContextCompat.getDrawable(context, R.drawable.msg_copy);
-            if (copyIcon != null) {
-                copyIcon = copyIcon.mutate();
-                copyIcon.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
-                copyIcon.setBounds(0, 0, dp(18), dp(18));
-                copyButton.setCompoundDrawables(copyIcon, null, null, null);
-                copyButton.setCompoundDrawablePadding(dp(8));
-            }
-            copyButton.setPadding(dp(22), 0, dp(22), 0);
-            ScaleStateListAnimator.apply(copyButton, 0.015f, 1.2f);
-            copyButton.setOnClickListener(v -> {
-                if (onCopy != null) onCopy.run();
-            });
-            addView(copyButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 50, Gravity.CENTER_HORIZONTAL, 0, 0, 0, 6));
-
+            payment = panel();
+            payment.setPadding(dp(14), dp(18), dp(14), dp(14));
+            label = text(payment, getString(R.string.LotusSupportCardTitle), 14, true, 0);
+            number = new TextView(context) {
+                @Override
+                protected void onMeasure(int widthSpec, int heightSpec) {
+                    int available = MeasureSpec.getSize(widthSpec);
+                    float size = dp(24);
+                    if (available > 0) {
+                        float width = getPaint().measureText(CARD_NUMBER_FORMATTED);
+                        if (width > 0) size = Math.min(size, getTextSize() * (available - 1) / width);
+                    }
+                    if (getTextSize() != size) setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
+                    super.onMeasure(widthSpec, heightSpec);
+                }
+            };
+            number.setTypeface(Typeface.MONOSPACE);
+            number.setTextDirection(TEXT_DIRECTION_LTR);
+            number.setGravity(Gravity.CENTER);
+            number.setText(CARD_NUMBER_FORMATTED);
+            number.setPadding(0, dp(8), 0, dp(10));
+            number.setOnClickListener(v -> onCopy.run());
+            payment.addView(number, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+            copy = text(payment, "", 16, true, 4);
+            copy.getLayoutParams().width = LayoutHelper.MATCH_PARENT;
+            copy.setMinHeight(dp(50));
+            copy.setPadding(dp(12), dp(10), dp(12), dp(10));
+            copy.setOnClickListener(v -> onCopy.run());
+            ScaleStateListAnimator.apply(copy, .025f, 1.2f);
+            setCopied(false);
             updateColors();
+        }
+
+        private LinearLayout panel() {
+            LinearLayout panel = new LinearLayout(getContext());
+            panel.setOrientation(VERTICAL);
+            panel.setGravity(Gravity.CENTER_HORIZONTAL);
+            addView(panel, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                    Gravity.CENTER_HORIZONTAL, 0, 0, 0, 12));
+            return panel;
+        }
+
+        private TextView text(LinearLayout panel, String value, int size, boolean bold, int top) {
+            TextView view = new TextView(getContext());
+            view.setText(value);
+            view.setGravity(Gravity.CENTER);
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+            if (bold) view.setTypeface(AndroidUtilities.bold());
+            panel.addView(view, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT,
+                    Gravity.CENTER_HORIZONTAL, 0, top, 0, 0));
+            return view;
+        }
+
+        private static GradientDrawable rounded(int fill, int radius) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(fill);
+            bg.setCornerRadius(dp(radius));
+            return bg;
         }
 
         @Override
         public void updateColors() {
-            int accent = LotusSettingsUI.resolveAccent(resourcesProvider);
-            int textColor = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
-            boolean isDark = ColorUtils.calculateLuminance(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider)) < 0.45;
-            titleView.setTextColor(textColor);
-            subtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
-            copyButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(
-                    dp(16), accent, ColorUtils.blendARGB(accent, Color.BLACK, 0.16f)));
-            for (TextView chip : perkChips) {
-                if (chip == null) continue;
-                chip.setTextColor(accent);
-                GradientDrawable bg = new GradientDrawable();
-                bg.setCornerRadius(dp(12));
-                bg.setColor(ColorUtils.setAlphaComponent(accent, isDark ? 36 : 22));
-                bg.setStroke(dp(1), ColorUtils.setAlphaComponent(accent, isDark ? 72 : 48));
-                chip.setBackground(bg);
-            }
-            bankCardView.updateColors();
+            int surface = Theme.getColor(Theme.key_windowBackgroundWhite, resources);
+            int ink = Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resources);
+            boolean dark = ColorUtils.calculateLuminance(surface) < .45;
+            GradientDrawable bg = rounded(ColorUtils.blendARGB(surface, 0xFFF472B6, .055f), 24);
+            bg.setStroke(dp(1), ColorUtils.setAlphaComponent(ink, 25));
+            payment.setBackground(bg);
+            label.setTextColor(ColorUtils.blendARGB(ink, surface, .28f));
+            number.setTextColor(ink);
+            int fill = dark ? 0xFFFFB7D9 : 0xFF9B245F;
+            copy.setTextColor(dark ? 0xFF4A0C2B : Color.WHITE);
+            copy.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(26), fill,
+                    ColorUtils.blendARGB(fill, surface, .16f)));
+        }
+
+        private void setCopied(boolean done) {
+            copy.setText(getString(done ? R.string.LotusSupportCardCopied : R.string.LotusSupportCardCopy));
+        }
+
+        void showCopied() {
+            copy.removeCallbacks(resetCopy);
+            setCopied(true);
+            copy.postDelayed(resetCopy, 2000);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            copy.removeCallbacks(resetCopy);
+            setCopied(false);
+            super.onDetachedFromWindow();
         }
     }
 
-    private static final class VirtualBankCardView extends FrameLayout implements Theme.Colorable {
-        private final Theme.ResourcesProvider resourcesProvider;
-        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint glowPaint2 = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint chipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF cardRect = new RectF();
-        private final RectF chipRect = new RectF();
-        private int accentStart;
-        private int accentEnd;
+    private static final class BadgeView extends ImageView implements NotificationCenter.NotificationCenterDelegate {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path medal = new Path();
+        private final RadialGradient glow;
+        private boolean appeared;
 
-        VirtualBankCardView(Context context, Theme.ResourcesProvider resourcesProvider, Runnable onTap) {
+        BadgeView(Context context) {
             super(context);
-            this.resourcesProvider = resourcesProvider;
-            setWillNotDraw(false);
-            setPadding(dp(22), dp(20), dp(22), dp(18));
-            setOnClickListener(v -> {
-                if (onTap != null) onTap.run();
-            });
-
-            borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setStrokeWidth(dp(1.2f));
-            borderPaint.setColor(0x44FFFFFF);
-
-            // Top row: Lotus Brand + MIR badge
-            LinearLayout topRow = new LinearLayout(context);
-            topRow.setOrientation(LinearLayout.HORIZONTAL);
-            topRow.setGravity(Gravity.CENTER_VERTICAL);
-
-            TextView brandTv = new TextView(context);
-            brandTv.setText("🌸 " + getString(R.string.LotusBrandName));
-            brandTv.setTextColor(Color.WHITE);
-            brandTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-            brandTv.setTypeface(AndroidUtilities.bold());
-            topRow.addView(brandTv, new LinearLayout.LayoutParams(0, LayoutHelper.WRAP_CONTENT, 1f));
-
-            TextView systemBadge = new TextView(context);
-            systemBadge.setText("МИР");
-            systemBadge.setTextColor(Color.WHITE);
-            systemBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-            systemBadge.setTypeface(AndroidUtilities.bold());
-            systemBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
-            GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setCornerRadius(dp(10));
-            badgeBg.setColor(0x32FFFFFF);
-            systemBadge.setBackground(badgeBg);
-            topRow.addView(systemBadge, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-            addView(topRow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
-
-            // Middle: Card number in monospace bold
-            TextView numberTv = new TextView(context);
-            numberTv.setText(CARD_NUMBER_FORMATTED);
-            numberTv.setTextColor(Color.WHITE);
-            numberTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.5f);
-            numberTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            numberTv.setLetterSpacing(0.05f);
-            addView(numberTv, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 0, 22, 0, 0));
-
-            // Bottom row: Lotus supporter label + tap hint
-            LinearLayout bottomRow = new LinearLayout(context);
-            bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-            bottomRow.setGravity(Gravity.CENTER_VERTICAL);
-
-            TextView holderTv = new TextView(context);
-            holderTv.setText("LOTUSGRAM SUPPORTER");
-            holderTv.setTextColor(0xCCFFFFFF);
-            holderTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
-            holderTv.setTypeface(AndroidUtilities.bold());
-            holderTv.setLetterSpacing(0.08f);
-            bottomRow.addView(holderTv, new LinearLayout.LayoutParams(0, LayoutHelper.WRAP_CONTENT, 1f));
-
-            TextView hintTv = new TextView(context);
-            hintTv.setText("Нажмите, чтобы скопировать");
-            hintTv.setTextColor(0xB8FFFFFF);
-            hintTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
-            bottomRow.addView(hintTv, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-            addView(bottomRow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
-
-            updateColors();
+            setScaleType(ScaleType.FIT_CENTER);
+            setPadding(0, dp(36), 0, dp(36));
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            glow = new RadialGradient(0, 0, dp(108), 0x80F050A7, 0x00F050A7, Shader.TileMode.CLAMP);
+            for (int i = 0; i < 180; i++) {
+                double angle = Math.PI * i / 90;
+                double radius = dp(45) + dp(2) * Math.cos(12 * angle);
+                float x = (float) (radius * Math.cos(angle));
+                float y = (float) (radius * Math.sin(angle));
+                if (i == 0) medal.moveTo(x, y);
+                else medal.lineTo(x, y);
+            }
+            medal.close();
         }
 
         @Override
-        public void updateColors() {
-            int accent = LotusSettingsUI.resolveAccent(resourcesProvider);
-            accentStart = ColorUtils.blendARGB(accent, 0xFF1A1025, 0.32f);
-            accentEnd = ColorUtils.blendARGB(accent, 0xFF6D28D9, 0.45f);
-            bgPaint.setShader(null);
-            glowPaint.setShader(null);
-            glowPaint2.setShader(null);
-            invalidate();
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.lotusBadgesUpdated);
+            LotusBadgesController.getInstance().syncIfNeeded(false);
+            updateIcon();
+            if (!appeared) {
+                appeared = true;
+                setScaleX(.75f);
+                setScaleY(.75f);
+                setRotation(-10);
+                animate().scaleX(1).scaleY(1).rotation(0).setDuration(480)
+                        .setInterpolator(new OvershootInterpolator(1.3f)).start();
+            }
         }
 
         @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            super.onSizeChanged(w, h, oldw, oldh);
-            bgPaint.setShader(null);
-            glowPaint.setShader(null);
-            glowPaint2.setShader(null);
+        protected void onDetachedFromWindow() {
+            NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.lotusBadgesUpdated);
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        public void didReceivedNotification(int id, int account, Object... args) {
+            updateIcon();
+        }
+
+        private void updateIcon() {
+            Bitmap icon = LotusBadgesController.getInstance().getSupporterPreview();
+            if (icon == null) setImageResource(R.drawable.ic_lotus_logo);
+            else setImageBitmap(icon);
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            int w = getWidth();
-            int h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float r = dp(22);
-            cardRect.set(dp(1), dp(1), w - dp(1), h - dp(1));
+            canvas.save();
+            canvas.translate(getWidth() / 2f, getHeight() / 2f);
+            canvas.save();
+            canvas.scale(1f, .58f);
+            paint.setShader(glow);
+            canvas.drawCircle(0, 0, dp(108), paint);
+            canvas.restore();
+            paint.setShader(null);
+            paint.setColor(0x33FFD4EF);
+            canvas.drawPath(medal, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1));
+            paint.setColor(0x85FFC8E4);
+            canvas.drawPath(medal, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFFFD6EC);
+            spark(canvas, -72, -15, 6);
+            spark(canvas, 76, 11, 5);
+            spark(canvas, 59, -35, 3);
+            spark(canvas, -57, 32, 3);
+            canvas.restore();
+            super.onDraw(canvas);
+        }
 
-            if (bgPaint.getShader() == null) {
-                bgPaint.setShader(new LinearGradient(0, 0, w, h, accentStart, accentEnd, Shader.TileMode.CLAMP));
-                glowPaint.setShader(new RadialGradient(w * 0.85f, h * 0.18f, w * 0.65f, 0x48FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-                glowPaint2.setShader(new RadialGradient(w * 0.15f, h * 0.92f, w * 0.5f, 0x30F472B6, 0x00F472B6, Shader.TileMode.CLAMP));
-            }
-            canvas.drawRoundRect(cardRect, r, r, bgPaint);
-            canvas.drawRoundRect(cardRect, r, r, glowPaint);
-            canvas.drawRoundRect(cardRect, r, r, glowPaint2);
-
-            // Metallic EMV chip
-            chipPaint.setColor(0x55FDE68A);
-            chipRect.set(dp(22), dp(54), dp(58), dp(80));
-            canvas.drawRoundRect(chipRect, dp(6), dp(6), chipPaint);
-
-            canvas.drawRoundRect(cardRect, r, r, borderPaint);
+        private void spark(Canvas canvas, int x, int y, int size) {
+            float cx = dp(x), cy = dp(y), r = dp(size);
+            canvas.drawOval(cx - r, cy - r * .2f, cx + r, cy + r * .2f, paint);
+            canvas.drawOval(cx - r * .2f, cy - r, cx + r * .2f, cy + r, paint);
         }
     }
 }

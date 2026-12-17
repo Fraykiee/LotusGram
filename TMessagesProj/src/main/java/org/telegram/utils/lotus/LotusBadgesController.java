@@ -288,6 +288,17 @@ public final class LotusBadgesController {
     }
 
     @Nullable
+    public Bitmap getSupporterPreview() {
+        for (BadgeInfo info : badges.values()) {
+            if (("sup".equalsIgnoreCase(info.iconName) || "supporter".equalsIgnoreCase(info.iconName))
+                    && !TextUtils.isEmpty(info.iconUrl)) {
+                return getBadgeBitmap(info);
+            }
+        }
+        return null;
+    }
+
+    @Nullable
     public Bitmap getBadgeBitmap(@Nullable BadgeInfo badge) {
         if (badge == null || TextUtils.isEmpty(badge.iconUrl)) {
             return null;
@@ -417,16 +428,15 @@ public final class LotusBadgesController {
                         ? "Участник закрытого бета-тестирования LotusGram. Проверяет ранние сборки, ищет баги и помогает делать клиент стабильнее."
                         : "Member of the LotusGram closed beta program. Tests early builds, finds bugs, and helps make the client more stable.";
                 break;
+            case "supporter":
             case "sup":
                 accentStart = 0xFFF9A8D4;
                 accentEnd = 0xFFEC4899;
                 titleAccent = 0xFFF472B6;
-                rolePill = ru ? "✦  САППОРТЕР" : "✦  SUPPORTER";
-                titleRoleWord = ru ? "Саппортер" : "Supporter";
-                defaultSubtitle = ru ? "Поддерживает развитие и команду LotusGram" : "Supports LotusGram development";
-                roleDetails = ru
-                        ? "Поддерживает развитие проекта LotusGram и помогает команде развивать открытый и быстрый Telegram-клиент."
-                        : "Supports the LotusGram project and helps the team build an open and fast Telegram client.";
+                rolePill = "✦  Supporter";
+                titleRoleWord = "Supporter";
+                defaultSubtitle = ru ? "Поддерживает развитие LotusGram" : "Supports LotusGram development";
+                roleDetails = LocaleController.getString(R.string.LotusSupportBadgeDetails);
                 break;
             default:
                 accentStart = 0xFFE974B4;

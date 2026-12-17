@@ -383,7 +383,7 @@ public class LotusSettingsActivity extends UniversalFragment implements Notifica
                 getString(R.string.LotusHubGeneralDesc),
                 null));
         items.add(LotusSettingsUI.LotusActionCell.Factory.of(
-                ID_SUPPORT, R.drawable.filled_gift_simple, 0,
+                ID_SUPPORT, R.drawable.filled_gift_simple, 0xFFEC4899,
                 getString(R.string.LotusSupportTitle),
                 getString(R.string.LotusHubSupportDesc),
                 null));
