@@ -13,6 +13,10 @@
   <a href="#developers">Developers</a> &nbsp; / &nbsp;
   <a href="#build-from-source">Build</a>
 </p>
+<p align="center">
+  <a href="https://t.me/LotusGramUpdates"><strong>Telegram updates</strong></a> &nbsp; · &nbsp;
+  <a href="https://t.me/+2zMCU8aX9CNmMTYy"><strong>Community chat</strong></a>
+</p>
 
 ## Inside LotusGram
 
