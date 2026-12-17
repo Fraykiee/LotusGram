@@ -912,7 +912,7 @@
     <string name="LotusHubSupportDesc">Значок Supporter от 150 ₽</string>
     <string name="LotusSupportSubtitle">Поддержите развитие LotusGram и получите значок в профиле. Учитывается общая сумма всех переводов.</string>
     <string name="LotusSupportThreshold">От 150 ₽</string>
-    <string name="LotusSupportBadgeDetails">Значок Supporter для профиля можно получить за поддержку LotusGram на общую сумму от 150 ₽. Можно перевести всю сумму сразу или частями.</string>
+    <string name="LotusSupportBadgeDetails">Обладатели значка Supporter получают обновления LotusGram раньше других пользователей и могут попробовать новые функции до общего релиза.</string>
     <string name="LotusSupportLinks">Другие способы помочь</string>
     <string name="LotusSupportShare">Поделиться LotusGram</string>
     <string name="LotusSupportShareHint">Рассказать друзьям о приложении</string>
