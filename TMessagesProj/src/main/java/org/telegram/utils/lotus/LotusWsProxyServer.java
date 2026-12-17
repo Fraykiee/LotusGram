@@ -61,9 +61,6 @@ import javax.net.ssl.SSLSocketFactory;
  */
 public final class LotusWsProxyServer {
 
-    private static final String LOCAL_MTPROTO_SECRET_HEX = java.util.UUID.randomUUID().toString().replace("-", "");
-    private static final byte[] LOCAL_MTPROTO_SECRET_BYTES = hexToBytes(LOCAL_MTPROTO_SECRET_HEX);
-
     private static final int HANDSHAKE_LEN = 64;
     private static final int SKIP_LEN = 8;
     private static final int KEY_LEN = 32;
@@ -86,6 +83,14 @@ public final class LotusWsProxyServer {
     private static final List<String> CFPROXY_DOMAINS = decodeCfDomains();
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    // Only the in-process client and its loopback server need to share this value.
+    private static final byte[] LOCAL_MTPROTO_SECRET_BYTES = new byte[16];
+    private static final String LOCAL_MTPROTO_SECRET_HEX;
+    static {
+        SECURE_RANDOM.nextBytes(LOCAL_MTPROTO_SECRET_BYTES);
+        LOCAL_MTPROTO_SECRET_HEX = org.telegram.messenger.Utilities.bytesToHex(LOCAL_MTPROTO_SECRET_BYTES);
+    }
+
     private static final ThreadLocal<SimpleDateFormat> LOG_TIME_FMT = new ThreadLocal<SimpleDateFormat>() {
         @Override
         protected SimpleDateFormat initialValue() {
@@ -789,16 +794,6 @@ public final class LotusWsProxyServer {
             dst[i] = src[src.length - 1 - i];
         }
         return dst;
-    }
-
-    private static byte[] hexToBytes(String hex) {
-        int len = hex.length();
-        byte[] out = new byte[len / 2];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = (byte) ((Character.digit(hex.charAt(i * 2), 16) << 4)
-                    | Character.digit(hex.charAt(i * 2 + 1), 16));
-        }
-        return out;
     }
 
     private static String getWsRedirectIp(int dc, boolean isTestDc) {

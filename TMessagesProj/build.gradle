@@ -179,6 +179,21 @@ android {
     defaultConfig {
         minSdk 24
 
+        def telegramId = rootProject.ext.lotusSetting("LOTUS_APP_ID")
+        def telegramHash = rootProject.ext.lotusSetting("LOTUS_APP_HASH")
+        if (!(telegramId ==~ /[1-9][0-9]{0,9}/) || !telegramId.isInteger() || !(telegramHash ==~ /[a-fA-F0-9]{32}/)) {
+            throw new GradleException("Set LOTUS_APP_ID and LOTUS_APP_HASH in local.properties or the environment. See README.md.")
+        }
+        buildConfigField "int", "LOTUS_APP_ID", telegramId
+        buildConfigField "String", "LOTUS_APP_HASH", groovy.json.JsonOutput.toJson(telegramHash)
+        ["LOTUS_SAFETYNET_KEY", "LOTUS_GOOGLE_AUTH_CLIENT_ID", "LOTUS_HUAWEI_APP_ID", "LOTUS_SUPPORT_CARD"].each { key ->
+            def value = rootProject.ext.lotusSetting(key)
+            if (key == "LOTUS_SUPPORT_CARD" && value && !(value ==~ /[0-9]{16}/)) {
+                throw new GradleException("LOTUS_SUPPORT_CARD must contain 16 digits or be empty.")
+            }
+            buildConfigField "String", key, groovy.json.JsonOutput.toJson(value)
+        }
+
         ndk {
             abiFilters "armeabi-v7a", "arm64-v8a"
         }

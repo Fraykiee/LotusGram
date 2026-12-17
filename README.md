@@ -62,9 +62,12 @@ For an existing checkout, run `git submodule update --init --recursive --depth=1
 
 ### 2. Configure the app
 
-- Obtain your own [Telegram API credentials](https://core.telegram.org/api/obtaining_api_id) and set `APP_ID` and `APP_HASH` in [BuildVars.java](TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java).
-- For release builds, set `LOTUS_RELEASE_STORE_FILE` to an absolute path in `local.properties`. Add `LOTUS_RELEASE_STORE_PASSWORD`, `LOTUS_RELEASE_KEY_ALIAS` and `LOTUS_RELEASE_KEY_PASSWORD` there as well. See the [signing configuration](TMessagesProj_App/build.gradle). Keep your keystore and passwords out of Git.
-- If you change `APP_PACKAGE`, generate matching `google-services.json` files in [Firebase](https://console.firebase.google.com/). For push notifications, follow [Telegram’s FCM setup](https://core.telegram.org/api/push-updates#configuring-the-application) for your [app ID](https://my.telegram.org/).
+- Obtain your own [Telegram API credentials](https://core.telegram.org/api/obtaining_api_id). Add **LOTUS_APP_ID** and **LOTUS_APP_HASH** to the root local.properties file alongside sdk.dir. Environment variables with the same names take precedence.
+- Register your package names (including the .beta and .web variants) in [Firebase](https://console.firebase.google.com/). Put the matching google-services.json in each application module, TMessagesProj_App and TMessagesProj_AppStandalone. Variant-specific files go under src/debug or src/release. Follow [Telegram’s FCM setup](https://core.telegram.org/api/push-updates#configuring-the-application).
+- Debug builds use the Android debug key. Release and standalone builds are unsigned unless you supply LOTUS_RELEASE_STORE_FILE (absolute keystore path), LOTUS_RELEASE_STORE_PASSWORD, LOTUS_RELEASE_KEY_ALIAS and LOTUS_RELEASE_KEY_PASSWORD locally or in the environment. Keep the keystore outside the checkout.
+- Optional client settings are LOTUS_GOOGLE_AUTH_CLIENT_ID, LOTUS_SAFETYNET_KEY, LOTUS_HUAWEI_APP_ID and LOTUS_SUPPORT_CARD (16 digits). Leaving the card empty hides the transfer panel.
+
+Values compiled into the APK are readable by users. Never embed server credentials or private signing keys. Keep local.properties and service configuration files out of commits.
 
 ### 3. Choose a build
 

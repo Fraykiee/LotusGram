@@ -44,33 +44,22 @@ android {
         localeFilters += ["zz"]
     }
 
-    signingConfigs {
-        def lotusLocalProps = new Properties()
-        def lotusLocalFile = rootProject.file("local.properties")
-        if (lotusLocalFile.exists()) {
-            lotusLocalFile.withInputStream { lotusLocalProps.load(it) }
+    // Android supplies a per-developer debug key. Never sign releases with it.
+    def releaseStore = rootProject.ext.lotusSetting("LOTUS_RELEASE_STORE_FILE")
+    if (releaseStore) {
+        def releaseFile = rootProject.file(releaseStore)
+        def storePass = rootProject.ext.lotusSetting("LOTUS_RELEASE_STORE_PASSWORD")
+        def aliasName = rootProject.ext.lotusSetting("LOTUS_RELEASE_KEY_ALIAS")
+        def keyPass = rootProject.ext.lotusSetting("LOTUS_RELEASE_KEY_PASSWORD")
+        if (!releaseFile.isFile() || !storePass || !aliasName || !keyPass) {
+            throw new GradleException("Incomplete LOTUS_RELEASE_* configuration. See README.md.")
         }
-        def customStorePath = lotusLocalProps.getProperty("LOTUS_RELEASE_STORE_FILE", "")
-        def customStoreFile = customStorePath ? file(customStorePath) : null
-
-        debug {
-            storeFile file("../TMessagesProj/config/release.keystore")
-            storePassword RELEASE_STORE_PASSWORD
-            keyAlias RELEASE_KEY_ALIAS
-            keyPassword RELEASE_KEY_PASSWORD
-        }
-
-        release {
-            if (customStoreFile != null && customStoreFile.exists()) {
-                storeFile customStoreFile
-                storePassword lotusLocalProps.getProperty("LOTUS_RELEASE_STORE_PASSWORD", RELEASE_STORE_PASSWORD)
-                keyAlias lotusLocalProps.getProperty("LOTUS_RELEASE_KEY_ALIAS", RELEASE_KEY_ALIAS)
-                keyPassword lotusLocalProps.getProperty("LOTUS_RELEASE_KEY_PASSWORD", RELEASE_KEY_PASSWORD)
-            } else {
-                storeFile file("../TMessagesProj/config/release.keystore")
-                storePassword RELEASE_STORE_PASSWORD
-                keyAlias RELEASE_KEY_ALIAS
-                keyPassword RELEASE_KEY_PASSWORD
+        signingConfigs {
+            release {
+                storeFile releaseFile
+                storePassword storePass
+                keyAlias aliasName
+                keyPassword keyPass
             }
         }
     }
@@ -97,7 +86,7 @@ android {
         standalone {
             debuggable false
             jniDebuggable false
-            signingConfig signingConfigs.release
+            if (releaseStore) signingConfig signingConfigs.release
             minifyEnabled true
             shrinkResources true
             multiDexEnabled true
@@ -108,7 +97,7 @@ android {
         release {
             debuggable false
             jniDebuggable false
-            signingConfig signingConfigs.release
+            if (releaseStore) signingConfig signingConfigs.release
             minifyEnabled true
             shrinkResources true
             multiDexEnabled true

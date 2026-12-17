@@ -45,7 +45,7 @@ import java.util.ArrayList;
 
 public class LotusSupportActivity extends UniversalFragment {
 
-    private static final String CARD_NUMBER_RAW = "";
+    private static final String CARD_NUMBER_RAW = org.telegram.messenger.BuildConfig.LOTUS_SUPPORT_CARD;
     private static final String CARD_NUMBER_FORMATTED = CARD_NUMBER_RAW.replaceAll("(.{4})(?!$)", "$1 ");
     private static final String GITHUB_URL = "https://github.com/Fraykiee/LotusGram";
 
@@ -181,6 +181,7 @@ public class LotusSupportActivity extends UniversalFragment {
             details.setTextColor(0xFFF4E4F2);
 
             payment = panel();
+            if (CARD_NUMBER_RAW.isEmpty()) payment.setVisibility(GONE);
             payment.setPadding(dp(14), dp(18), dp(14), dp(14));
             label = text(payment, getString(R.string.LotusSupportCardTitle), 14, true, 0);
             number = new TextView(context) {

@@ -22,3 +22,20 @@ TMessagesProj_App/afat/
 TMessagesProj_AppStandalone/afat/
 TMessagesProj/jni/ffmpeg/build_android
 TMessagesProj/config/lotusgram_release.keystore
+
+# Local credentials, signing material and app-specific service settings
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.key
+.env
+.env.*
+!.env.example
+secrets.properties
+key.properties
+google-services*.json
+agconnect-services.json
+*firebase-adminsdk*.json
+service-account*.json
+*.bundle

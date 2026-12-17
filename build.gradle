@@ -49,3 +49,13 @@ subprojects {
         }
     }
 }
+
+// Keep machine credentials out of tracked Gradle properties and build logs.
+def lotusProperties = new Properties()
+def lotusFile = rootProject.file("local.properties")
+if (lotusFile.isFile()) {
+    lotusFile.withInputStream { lotusProperties.load(it) }
+}
+ext.lotusSetting = { String key ->
+    providers.environmentVariable(key).getOrElse(lotusProperties.getProperty(key, ""))
+}
