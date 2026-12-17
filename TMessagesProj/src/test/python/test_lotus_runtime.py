@@ -2,6 +2,8 @@ import json
 import re
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2]
@@ -50,6 +52,38 @@ class Plugins(unittest.TestCase):
         self.assertEqual(call("onSendMessage", dict(msg, text="ignored"))["action"], "pass")
         guest.release()
         self.assertNotIn(guest.name, sys.modules)
+
+    def test_extera_java_send(self):
+        class Pre:
+            def getClass(self):
+                return SimpleNamespace(getSimpleName=lambda: "TL_messageEntityPre")
+
+        classes = {
+            "org.telegram.messenger.BuildVars": SimpleNamespace(BUILD_VERSION_STRING="1"),
+            "org.telegram.tgnet.TLRPC$TL_messageEntityPre": Pre,
+        }
+        with patch.dict(sys.modules, {"java": SimpleNamespace(jclass=classes.__getitem__)}):
+            guest, call = self.load("""
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from org.telegram.messenger import BuildVars
+from hook_utils import find_class
+
+class Fetch(BasePlugin):
+    def on_plugin_load(self):
+        self.add_on_send_message_hook()
+
+    def on_send_message_hook(self, account, params):
+        params.message = "📱 " + BuildVars.BUILD_VERSION_STRING
+        pre = find_class("org.telegram.tgnet.TLRPC$TL_messageEntityPre")()
+        pre.offset, pre.length, pre.language = 0, len(params.message), ""
+        params.entities = [pre]
+        return HookResult(strategy=HookStrategy.SEND, params=params)
+""")
+            result = call("onSendMessage", dict(account=0, dialogId=1, text=".kfetch", isCaption=False))
+            self.assertEqual(result["action"], "modify_final")
+            self.assertEqual(result["text"], "📱 1")
+            self.assertEqual(result["entities"], [dict(type="pre", offset=0, length=4, language="")])
+            self.assertFalse(any(method.startswith("sendMessage") for method, _ in guest.host.calls))
 
     def test_catalog(self):
         catalog = (SRC / "main/java/org/telegram/utils/lotus/plugins/LotusPluginCatalog.java").read_text("utf8")

@@ -21,6 +21,8 @@ LotusGram поддерживает два формата плагинов.
 
 ### Совместимость с exteraGram
 
+В доверенном режиме CPython можно импортировать Java-классы через `from org.telegram.messenger import BuildVars` или `hook_utils.find_class("org.telegram.tgnet.TLRPC$TL_messageEntityPre")`. Доступность классов и полей зависит от сборки и обфускации. В `params.entities` можно передавать словари и поддерживаемые объекты Telegram, включая блоки кода и цитаты. Указывайте смещения и длины в единицах UTF-16. Стратегия `HookStrategy.SEND` работает как `MODIFY_FINAL` и отправляет изменённое сообщение один раз через штатную очередь.
+
 Пример `Tools/ExteraEcho.plugin` показывает `BasePlugin`, настройки, `on_send_message_hook` и `HookResult`. Поддержаны `HookStrategy.DEFAULT`, `CANCEL`, `MODIFY` и `MODIFY_FINAL`. Последний завершает цепочку обработчиков. Для `client_utils.send_text` и `send_message` укажите `send_messages`. Поддержаны текстовые поля `peer`, `message`, `parse_mode`, `notify` и `reply_to_msg_id`. Отправка через неактивный аккаунт отклоняется в обёртках client_utils. `run_on_queue` использует таймеры плагина. Обращения к интерфейсу через SDK выполняются на потоке Android UI.
 
 ---

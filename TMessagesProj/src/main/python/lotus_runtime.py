@@ -14,6 +14,7 @@ class HookStrategy(Enum):
     DEFAULT = "pass"
     MODIFY = "modify"
     MODIFY_FINAL = "modify_final"
+    SEND = "modify_final"  # Send the edited message through the original pipeline once.
     CANCEL = "cancel"
 
 
@@ -49,6 +50,44 @@ def module(name, **values):
     obj = ModuleType(name)
     vars(obj).update(values)
     return obj
+
+
+def _find_class(name):
+    # The trusted CPython runtime already has Chaquopy's Java bridge.
+    from java import jclass
+    return jclass(name)
+
+
+def _entities(entities, text):
+    if entities is None:
+        return None
+    result = []
+    for entity in entities:
+        if isinstance(entity, dict):
+            result.append(entity)
+            continue
+        name = str(entity.getClass().getSimpleName())
+        kind = {"Pre": "pre", "Code": "code", "Bold": "bold", "Italic": "italic",
+                "Underline": "underline", "Strike": "strike", "Spoiler": "spoiler",
+                "Blockquote": "blockquote", "TextUrl": "text_url", "Url": "url",
+                "CustomEmoji": "custom_emoji"}.get(name.removeprefix("TL_messageEntity"))
+        if not kind:
+            raise ValueError(f"Unsupported Telegram entity: {name}")
+        offset, length = int(entity.offset), int(entity.length)
+        # Some Python plugins use len(text) for a whole-message code block.
+        if offset == 0 and length == len(text) and kind == "pre":
+            length = len(text.encode("utf-16-le")) // 2
+        item = dict(type=kind, offset=offset, length=length)
+        if kind == "pre":
+            item["language"] = str(entity.language or "")
+        elif kind == "text_url":
+            item["url"] = str(entity.url or "")
+        elif kind == "custom_emoji":
+            item["document_id"] = str(entity.document_id)
+        elif kind == "blockquote":
+            item["collapsed"] = bool(entity.collapsed)
+        result.append(item)
+    return result
 
 
 class Guest:
@@ -88,9 +127,10 @@ class Guest:
             raise ValueError("Local media paths are unsupported")
         options = dict(parseMode=parse_mode or params.get("parse_mode") or "",
                        replyToMsgId=params.get("reply_to_msg_id") or params.get("replyToMsgId", 0))
+        text = params.get("message") or params.get("text", "")
         if params.get("entities") is not None:
-            options["entities"] = params["entities"]
-        self.sdk("sendMessageEx", params.get("peer", 0), params.get("message") or params.get("text", ""),
+            options["entities"] = _entities(params["entities"], text)
+        self.sdk("sendMessageEx", params.get("peer", 0), text,
                  not params.get("notify", True) or params.get("silent", False), json.dumps(options))
 
     def _modules(self):
@@ -192,12 +232,28 @@ class Guest:
         return {"base_plugin": module("base_plugin", BasePlugin=BasePlugin, HookResult=HookResult,
                                       HookStrategy=HookStrategy, MenuItemType=MenuItemType, MenuItemData=MenuItemData),
                 "ui.settings": settings, "ui.bulletin": notifications,
+                "hook_utils": module("hook_utils", find_class=_find_class),
                 "ui": module("ui", settings=settings, bulletin=notifications),
                 "client_utils": client, "lotus": lotus, "log_utils": module("log_utils", log=log),
                 "android_utils": module("android_utils", log=log,
                                         run_on_ui_thread=lambda fn, delay=0: schedule(fn, delay=delay))}
 
     def _import(self, name, globals=None, locals=None, fromlist=(), level=0):
+        if not level and fromlist and name.startswith("org.telegram."):
+            # App packages are not Python packages. Resolve only the requested
+            # classes, without registering a process-wide org module.
+            package = module(name)
+            for attr in fromlist:
+                if attr == "*":
+                    raise ImportError(f"Import explicit Java classes from {name}")
+                if not hasattr(package, attr):
+                    try:
+                        setattr(package, attr, _find_class(f"{name}.{attr}"))
+                    except TimeoutError:
+                        raise
+                    except Exception as exc:
+                        raise ImportError(f"Cannot load Java class {name}.{attr}") from exc
+            return package
         if not level and name in self.modules:
             return self.modules[name if fromlist else name.split(".")[0]]
         return builtins.__import__(name, globals, locals, fromlist, level)
@@ -222,7 +278,8 @@ class Guest:
 
     def _load(self, source):
         plugin = module(self.name, __builtins__=dict(vars(builtins), __import__=self._import),
-                        lotus=self.modules["lotus"], time=time, __file__=self.id + ".plugin")
+                        lotus=self.modules["lotus"], time=time, __file__=self.id + ".plugin",
+                        BulletinHelper=self.modules["ui.bulletin"].BulletinHelper)
         sys.modules[self.name] = plugin
         exec(compile(source, plugin.__file__, "exec", dont_inherit=True), vars(plugin))
         base = self.modules["base_plugin"].BasePlugin
@@ -279,7 +336,7 @@ class Guest:
                 if result.strategy in (HookStrategy.MODIFY, HookStrategy.MODIFY_FINAL):
                     p = result.params or params
                     body = p.caption if msg["isCaption"] and getattr(p, "caption", text) != text else p.message
-                    return dict(action=result.strategy.value, text=body, entities=getattr(p, "entities", None),
+                    return dict(action=result.strategy.value, text=body, entities=_entities(getattr(p, "entities", None), body),
                                 parseMode=getattr(p, "parse_mode", "") or "")
                 return dict(action=result.strategy.value)
             return result

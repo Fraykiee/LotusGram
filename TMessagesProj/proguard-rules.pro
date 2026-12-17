@@ -88,6 +88,13 @@
 -keep class io.nano.tex.** {*;}
 
 -keep class org.telegram.tgnet.** { *; }
+# Trusted Python plugins look up these classes and fields by name through Chaquopy.
+-keep class org.telegram.messenger.ApplicationLoader {
+    public static android.content.Context applicationContext;
+}
+-keep class org.telegram.messenger.BuildVars {
+    public static java.lang.String BUILD_VERSION_STRING;
+}
 
 # JLatexMath: macro/atom classes are loaded reflectively by Class.forName
 -keep class org.scilab.forge.jlatexmath.** { *; }
